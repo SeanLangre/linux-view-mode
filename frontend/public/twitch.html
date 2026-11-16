@@ -29,7 +29,6 @@
 <body tabindex="0">
 <div id="player"></div>
 <div id="wait">Connecting to Twitch…</div>
-<iframe id="chat" title="Twitch chat"></iframe>
 <div id="chatlog"></div>
 <div id="osd"></div>
 <script>
@@ -38,7 +37,7 @@
 // here, and sends back the same commands the phone remote and keyboard use. Live streams have no
 // seeking; broadcasts seek and report their position (the backend saves it for resuming); a clip
 // plays in Twitch's clip embed, which has no scripting API, so it only starts and can be stopped.
-// Chat (T, or the phone's Chat button) shows Twitch's read-only chat embed beside a live stream.
+// Chat (T, or the phone's Chat button) shows read-only live chat beside a live stream.
 // Subtitles and the queue do not exist here.
 const params = new URLSearchParams(location.search)
 const channel = /^[A-Za-z0-9_]{1,25}$/.test(params.get('c') || '') ? params.get('c') : ''
@@ -197,14 +196,58 @@ function tickReplay() {
   renderReplay(now)
 }
 
-// Chat is read-only and off by default. A live channel gets Twitch's chat embed; a broadcast gets its replay.
+// Live chat: Twitch's chat embed stayed blank in the kiosk browser, so the page reads the channel's chat
+// itself over Twitch's anonymous (read-only) chat connection and draws the last lines.
+let liveSocket = null
+const liveLines = []
+function drawLive() {
+  const box = document.getElementById('chatlog')
+  box.replaceChildren(...(liveLines.length ? liveLines.map((m) => {
+    const row = document.createElement('p')
+    const who = document.createElement('b')
+    who.textContent = m.name
+    if (m.color) who.style.color = m.color
+    row.append(who, document.createTextNode(`: ${m.text}`))
+    return row
+  }) : [Object.assign(document.createElement('p'), { className: 'none', textContent: m_status })]))
+}
+let m_status = 'Connecting to chat...'
+function connectLiveChat() {
+  m_status = 'Connecting to chat...'
+  drawLive()
+  const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443')
+  liveSocket = ws
+  ws.onopen = () => {
+    ws.send('CAP REQ :twitch.tv/tags')
+    ws.send('NICK justinfan' + (10000 + Math.floor(Math.random() * 80000)))
+    ws.send(`JOIN #${channel.toLowerCase()}`)
+  }
+  ws.onmessage = (ev) => {
+    for (const line of String(ev.data).split('\r\n')) {
+      if (line.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); continue }
+      if (line.includes(' JOIN #')) { m_status = 'Waiting for chat...'; if (!liveLines.length) drawLive(); continue }
+      const m = /^@(\S*) :([^!]+)![^ ]* PRIVMSG #\S+ :(.*)$/.exec(line)
+      if (!m) continue
+      const tags = Object.fromEntries(m[1].split(';').map((kv) => { const i = kv.indexOf('='); return [kv.slice(0, i), kv.slice(i + 1)] }))
+      let text = m[3]
+      if (text.startsWith('\u0001ACTION ')) text = text.slice(8).replace(/\u0001$/, '')
+      liveLines.push({ name: tags['display-name'] || m[2], color: /^#[0-9a-fA-F]{6}$/.test(tags.color || '') ? tags.color : '', text })
+      if (liveLines.length > 40) liveLines.shift()
+      drawLive()
+    }
+  }
+  ws.onclose = () => {
+    liveSocket = null
+    if (document.body.classList.contains('chat')) setTimeout(() => { if (!liveSocket) connectLiveChat() }, 3000)
+  }
+}
+
+// Chat is read-only and off by default. A live channel gets its live chat; a broadcast gets its replay.
 function toggleChat() {
   if (kind === 'clip') { show('Clips have no chat', 2500); return }
-  const frame = document.getElementById('chat')
   const on = !document.body.classList.contains('chat')
   if (kind === 'vod') { document.body.classList.toggle('chat', on); show(on ? 'Chat on' : 'Chat off', 1200); if (on) tickReplay(); return }
-  // The frame is only loaded the first time it is wanted.
-  if (on && !frame.src) frame.src = `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?parent=${encodeURIComponent(location.hostname)}&darkpopout`
+  if (on && !liveSocket) connectLiveChat()
   document.body.classList.toggle('chat', on)
   show(on ? 'Chat on' : 'Chat off', 1200)
 }

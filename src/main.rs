@@ -88,7 +88,14 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&kiosk_profile).context("could not create the kiosk profile")?;
     std::fs::write(
         kiosk_profile.join("user.js"),
-        "user_pref(\"media.autoplay.default\", 0);\nuser_pref(\"media.autoplay.blocking_policy\", 0);\n",
+        // The cookie and tracking prefs let Twitch's chat embed (a third-party iframe on 127.0.0.1) load its
+        // storage and cookies; with Firefox's default tracking protection it stays blank.
+        "user_pref(\"media.autoplay.default\", 0);\nuser_pref(\"media.autoplay.blocking_policy\", 0);\n\
+         user_pref(\"network.cookie.cookieBehavior\", 0);\n\
+         user_pref(\"privacy.trackingprotection.enabled\", false);\n\
+         user_pref(\"privacy.trackingprotection.socialtracking.enabled\", false);\n\
+         user_pref(\"privacy.partition.network_state\", false);\n\
+         user_pref(\"browser.contentblocking.category\", \"custom\");\n",
     )
     .context("could not write the kiosk preferences")?;
     let pair_port = match std::env::var("COUCHTUBE_PAIR_PORT") {
