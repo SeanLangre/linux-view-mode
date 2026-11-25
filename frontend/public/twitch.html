@@ -7,17 +7,17 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; color: #fff; font-family: system-ui, sans-serif; }
   /* The page, not the embedded player, keeps keyboard focus so the same keys work as on YouTube. */
   #player iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
-  /* Chat (T): a read-only pane on the right; the video narrows to make room. */
-  #chat { position: fixed; top: 0; right: 0; width: 25%; height: 100%; border: 0; display: none; pointer-events: none; background: #18181b; }
+  /* Chat (T): a read-only translucent overlay on the right, over the full-size video. */
+  #chat { position: fixed; top: 0; right: 0; width: 25%; height: 100%; border: 0; display: none; pointer-events: none; background: rgb(24 24 27 / 0.55); z-index: 2; }
   body.chat #chat { display: block; }
   /* A broadcast has no chat embed: its replay is drawn here, in step with the video. */
   #chatlog { position: fixed; top: 0; right: 0; width: 25%; height: 100%; box-sizing: border-box; padding: 0.6rem 0.8rem; display: none;
-    flex-direction: column; justify-content: flex-end; overflow: hidden; background: #18181b; font-size: 1.15rem; line-height: 1.35; pointer-events: none; }
+    flex-direction: column; justify-content: flex-end; overflow: hidden; background: rgb(24 24 27 / 0.55); font-size: 1.15rem; line-height: 1.35; pointer-events: none; z-index: 2;
+    text-shadow: 0 1px 2px #000; }
   body.chat #chatlog { display: flex; }
   #chatlog p { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
   #chatlog b { font-weight: 700; }
   #chatlog .none { color: #9a9aa5; }
-  body.chat #player iframe { width: 75%; }
   #osd { position: fixed; left: 2rem; top: 2rem; max-width: 70vw; padding: 0.6rem 1rem; border-radius: 0.5rem;
     background: rgb(0 0 0 / 0.8); font-size: 2rem; white-space: pre-line; opacity: 0; transition: opacity 0.2s; z-index: 3; }
   #osd.on { opacity: 1; }
@@ -261,7 +261,7 @@ document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.altKey || event.metaKey) return
   const key = event.key
   const handled = ['Escape', 'q', ' ', 'MediaPlayPause', '9', '0', 'm', 'i',
-    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'n', 'c', 't'].includes(key)
+    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'n', 'c', 't', 'Enter'].includes(key)
   if (!handled) return
   event.preventDefault()
   if (key === 'Escape' || key === 'q') finish('quit')
@@ -274,8 +274,30 @@ document.addEventListener('keydown', (event) => {
   else if (key === 'ArrowUp') run(['seek', 60])
   else if (key === 'ArrowDown') run(['seek', -60])
   else if (key === 't') toggleChat()
+  else if (key === 'Enter') { if (!playing) acceptGate() }
   else if (key === 'i') info(4000)
 })
+
+// Twitch's mature-content screen is inside the cross-origin player, so the page cannot click it
+// (and xdotool cannot reach a Wayland window). Instead the frame takes keyboard focus: the viewer's own
+// Tab and Enter then reach Twitch's "Start Watching" button. Focus returns to the page when playing starts.
+let gateFocus = false
+function acceptGate() {
+  const frame = document.querySelector('#player iframe')
+  if (!frame) return
+  gateFocus = true
+  frame.style.pointerEvents = 'auto'
+  frame.focus()
+  show('Press Tab, then Enter, to start watching', 8000)
+  setTimeout(endGateFocus, 20000)
+}
+function endGateFocus() {
+  if (!gateFocus) return
+  gateFocus = false
+  const frame = document.querySelector('#player iframe')
+  if (frame) frame.style.pointerEvents = 'none'
+  window.focus()
+}
 
 function info(ms) {
   if (kind === 'live') show(channel, ms, true)
@@ -311,12 +333,15 @@ function start() {
   })
   player.addEventListener(Twitch.Player.READY, () => {
     ready = true
+    // Still not playing a few seconds on: Twitch may be asking about mature content (Enter accepts).
+    setTimeout(() => { if (!playing && !finished) show('Content warning? Press Enter, then Tab and Enter', 8000) }, 5000)
     player.setMuted(false)
     player.play()
   })
   player.addEventListener(Twitch.Player.PLAYING, () => {
     if (!playing) info(3000)
     playing = true
+    endGateFocus()
     document.getElementById('wait').classList.add('off')
   })
   // Autoplay can be refused; the first key press then starts it.
@@ -327,7 +352,7 @@ function start() {
 }
 
 setInterval(() => { if (!finished) void report() }, 500)
-setInterval(() => window.focus(), 2000)
+setInterval(() => { if (!gateFocus) window.focus() }, 2000)
 setInterval(tickReplay, 1000)
 const script = document.createElement('script')
 script.src = 'https://player.twitch.tv/js/embed/v1.js'

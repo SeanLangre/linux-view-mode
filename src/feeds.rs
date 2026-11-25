@@ -271,7 +271,7 @@ impl Feeds {
                     ytdlp::video_info(&seed.value).await
                 };
                 match info {
-                    Ok((title, _)) => {
+                    Ok((title, _, _)) => {
                         self.0.set_seed_label(profile_id, seed.id, &title).await?;
                         title
                     }

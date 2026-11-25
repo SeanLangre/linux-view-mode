@@ -70,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .route("/next", post(next))
         .route("/search", get(search))
         .route("/channel/{id}", get(channel))
+        .route("/video/{id}/channel", get(video_channel))
         .route("/thumb/{id}", get(thumb))
         .route("/version", get(version))
         .merge(crate::twitch::routes())
@@ -176,6 +177,23 @@ async fn search(
         })?;
     annotate(&state, &account.profile.id, &mut videos).await;
     Ok(stale_marker(state.feeds.served_stale(&account.profile.id), videos))
+}
+
+/// The channel a video belongs to, for videos whose listing did not say (**C** on the keyboard).
+async fn video_channel(Path(id): Path<String>) -> Result<Json<serde_json::Value>, ApiError> {
+    if !ytdlp::is_video_id(&id) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid video id"));
+    }
+    match ytdlp::video_info(&id).await {
+        Ok((_, Some(channel_id), channel)) if ytdlp::is_channel_id(&channel_id) => {
+            Ok(Json(serde_json::json!({ "channel_id": channel_id, "channel": channel })))
+        }
+        Ok(_) => Err(ApiError::new(StatusCode::NOT_FOUND, "this video has no channel")),
+        Err(err) => {
+            tracing::error!("channel of video {id} failed: {err:#}");
+            Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not look up the channel, try again"))
+        }
+    }
 }
 
 async fn channel(

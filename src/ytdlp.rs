@@ -148,7 +148,7 @@ pub async fn view_count(id: &str) -> Result<Option<u64>> {
 }
 
 /// Title and channel of one video (no download), used to turn a pasted video into a search.
-pub async fn video_info(id: &str) -> Result<(String, Option<String>)> {
+pub async fn video_info(id: &str) -> Result<(String, Option<String>, Option<String>)> {
     if !is_video_id(id) {
         bail!("invalid video id");
     }
@@ -160,7 +160,8 @@ pub async fn video_info(id: &str) -> Result<(String, Option<String>)> {
     .await?;
     let info: serde_json::Value = serde_json::from_slice(&json).context("unexpected yt-dlp output")?;
     let title = info["title"].as_str().context("video has no title")?.to_string();
-    Ok((title, info["channel_id"].as_str().map(str::to_string)))
+    let text = |key: &str| info[key].as_str().map(str::to_string);
+    Ok((title, text("channel_id"), text("channel").or_else(|| text("uploader"))))
 }
 
 /// Resolves a video the way playback would (no download); fails for private, deleted or blocked videos.

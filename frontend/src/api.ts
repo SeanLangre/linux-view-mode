@@ -83,6 +83,9 @@ export const PAGE_SIZE = 24
 /** The backend serves pages 0 to 9. */
 export const MAX_PAGES = 10
 
+/** The channel of a video whose listing did not include it. */
+export const videoChannel = (id: string) =>
+  get<{ channel_id: string; channel: string | null }>(`/api/video/${encodeURIComponent(id)}/channel`)
 export const channel = (id: string, page = 0, refresh = false) =>
   get<Channel>(`/api/channel/${encodeURIComponent(id)}?page=${page}`, refresh)
 

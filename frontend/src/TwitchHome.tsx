@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './api'
+import { addHistory, loadHistory, type WatchedStreamer } from './history'
 import { formatAge, formatDuration, formatViews } from './format'
 
 type Screen =
   | { kind: 'home' }
   | { kind: 'following' }
   | { kind: 'live' }
+  | { kind: 'history' }
   | { kind: 'categories' }
   | { kind: 'category'; id: string; name: string }
   | { kind: 'search' }
@@ -28,6 +30,7 @@ const columnsFor = (screen: Screen) => (screen.kind === 'categories' ? 6 : 4)
 const FOLLOWING_ITEM = { label: 'Following', note: 'Live channels you follow', screen: { kind: 'following' } as Screen }
 const HOME_MENU = [
   { label: 'Top live streams', note: 'The most watched right now', screen: { kind: 'live' } as Screen },
+  { label: 'History', note: 'Streamers you have watched', screen: { kind: 'history' } as Screen },
   { label: 'Categories', note: 'Browse by game or topic', screen: { kind: 'categories' } as Screen },
   { label: 'Search', note: 'Find a channel', screen: { kind: 'search' } as Screen },
   { label: 'Phone remote', note: 'Pause, volume and chat from a phone', screen: { kind: 'remote' } as Screen },
@@ -59,7 +62,12 @@ const recordingCard = (r: api.TwitchRecording, channel: { login: string; name: s
   channel,
 })
 
-async function fetchPage(screen: Screen, query: string, cursor: string | undefined, refresh: boolean) {
+const historyCard = (h: WatchedStreamer): Card => ({
+  key: `w${h.login}`, art: h.art, portrait: false, title: h.name, meta: `Watched ${formatAge(h.at / 1000)}`, live: false,
+  target: { kind: 'channel', login: h.login, name: h.name, tab: 'vods' }, channel: { login: h.login, name: h.name },
+})
+
+async function fetchPage(screen: Screen, profileId: string, query: string, cursor: string | undefined, refresh: boolean) {
   switch (screen.kind) {
     case 'categories': { const p = await api.twitchCategories(cursor, refresh); return { cards: p.items.map(categoryCard), cursor: p.cursor } }
     case 'category': { const p = await api.twitchStreams(screen.id, cursor, refresh); return { cards: p.items.map(streamCard), cursor: p.cursor } }
@@ -80,6 +88,7 @@ async function fetchPage(screen: Screen, query: string, cursor: string | undefin
       const live = p.live && !cursor ? [{ ...streamCard(p.live), key: 'live' }] : []
       return { cards: [...live, ...p.items.map((r) => recordingCard(r, who))], cursor: p.cursor }
     }
+    case 'history': return { cards: loadHistory(profileId).map(historyCard), cursor: null }
     default: return { cards: [], cursor: null }
   }
 }
@@ -87,7 +96,7 @@ async function fetchPage(screen: Screen, query: string, cursor: string | undefin
 const screenKey = (screen: Screen, query: string) =>
   screen.kind === 'category' ? `category:${screen.id}` : screen.kind === 'channel' ? `channel:${screen.login}:${screen.tab}` : screen.kind === 'search' ? `search:${query}` : screen.kind
 const titleOf = (screen: Screen) =>
-  ({ home: 'Twitch', remote: 'Phone remote', following: 'Following', live: 'Top live streams', categories: 'Categories', search: 'Search Twitch' }[screen.kind as string]
+  ({ home: 'Twitch', remote: 'Phone remote', following: 'Following', live: 'Top live streams', history: 'History', categories: 'Categories', search: 'Search Twitch' }[screen.kind as string]
     ?? (screen.kind === 'category' ? screen.name : screen.kind === 'channel' ? `${screen.name} · ${screen.tab === 'vods' ? 'Past broadcasts' : 'Top clips'}` : ''))
 
 /** The Twitch screens after a profile is chosen: Home, Top live, Categories, a category, Search. */
@@ -115,6 +124,10 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
   const wasPlaying = useRef(false)
   const prevPlaying = useRef(false)
 
+  // Stable on purpose: an inline ref runs on every render and would keep taking focus back from
+  // the content-warning button inside the player.
+  const focusPlayerFrame = useCallback((frame: HTMLIFrameElement | null) => frame?.focus(), [])
+
   const entry = stack[stack.length - 1]
   const screen = entry.screen
   const key = screenKey(screen, query)
@@ -131,7 +144,7 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
     setError(null)
     setCards([])
     setCursor(null)
-    fetchPage(screen, query, undefined, refresh).then((page) => {
+    fetchPage(screen, profile.id, query, undefined, refresh).then((page) => {
       if (request.current !== mine) return
       setCards(page.cards)
       setCursor(page.cursor)
@@ -207,10 +220,12 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
       setStack((s) => s.slice(0, -1))
     }
   }
-  function open(target: Target) {
-    if (target.kind === 'watch') void startStream(() => api.twitchPlay(target.login), `twitch:${target.login}`, target.name)
-    else if (target.kind === 'vod') void startStream(() => api.twitchPlayVideo(target.id), `twitch:vod:${target.id}`, target.name)
-    else if (target.kind === 'clip') void startStream(() => api.twitchPlayClip(target.id), `twitch:clip:${target.id}`, target.name)
+  function open(target: Target, channel?: { login: string; name: string }, art = '') {
+    const who = target.kind === 'watch' ? { login: target.login, name: target.name } : channel
+    const remember = () => { if (who) addHistory({ ...who, art, at: Date.now() }, profile.id) }
+    if (target.kind === 'watch') void startStream(() => api.twitchPlay(target.login), `twitch:${target.login}`, target.name, remember)
+    else if (target.kind === 'vod') void startStream(() => api.twitchPlayVideo(target.id), `twitch:vod:${target.id}`, target.name, remember)
+    else if (target.kind === 'clip') void startStream(() => api.twitchPlayClip(target.id), `twitch:clip:${target.id}`, target.name, remember)
     else push(target)
   }
   /** Switches the open channel between its past broadcasts and its clips. */
@@ -220,7 +235,7 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
     setNote(null)
     setStack((s) => [...s.slice(0, -1), { screen: { ...screen, tab }, focus: 0 }])
   }
-  async function startStream(begin: () => Promise<unknown>, id: string, name: string) {
+  async function startStream(begin: () => Promise<unknown>, id: string, name: string, onStarted?: () => void) {
     if (startingRef.current) return
     startingRef.current = true
     playbackRevision.current++
@@ -230,6 +245,7 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
     setNote(`Starting ${name}…`)
     try {
       await begin()
+      onStarted?.()
       wasPlaying.current = true
       setPlayback({ playing: true, id, title: name, position: null, duration: null, paused: false, error: null })
     } catch (err) {
@@ -261,7 +277,7 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
     const mine = ++request.current
     const before = cards.length
     setLoading(true)
-    fetchPage(screen, query, cursor, false).then((page) => {
+    fetchPage(screen, profile.id, query, cursor, false).then((page) => {
       if (request.current !== mine) return
       setCards((current) => [...current, ...page.cards.filter((c) => !current.some((o) => o.key === c.key))])
       setCursor(page.cursor)
@@ -391,9 +407,9 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
         {error && <p className="status error" role="alert">{error} <button data-nav onClick={() => setRevision((r) => r + 1)}>Retry</button></p>}
         {loading && cards.length === 0 && <p className="status">Loading…</p>}
         {!loading && !error && cards.length === 0 && (screen.kind !== 'search' || query) &&
-          <p className="status">{screen.kind === 'search' ? 'No channels found.' : screen.kind === 'channel' ? 'No recordings yet.' : screen.kind === 'following' ? 'None of the channels you follow are live right now.' : 'Nothing here right now.'}</p>}
+          <p className="status">{screen.kind === 'search' ? 'No channels found.' : screen.kind === 'channel' ? 'No recordings yet.' : screen.kind === 'history' ? 'No streamers watched yet.' : screen.kind === 'following' ? 'None of the channels you follow are live right now.' : 'Nothing here right now.'}</p>}
         <div className={`tw-grid ${screen.kind === 'categories' ? 'tw-six' : ''}`}>
-          {cards.map((card) => <button type="button" data-nav key={card.key} className="card tw-card" onClick={() => open(card.target)}>
+          {cards.map((card) => <button type="button" data-nav key={card.key} className="card tw-card" onClick={() => open(card.target, card.channel, card.art)}>
             <div className={`thumb ${card.portrait ? 'tw-portrait' : ''}`}>
               {card.art && <img src={card.art} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} />}
               {card.badge && <span className={`resume-badge ${card.badge.watched ? 'watched-badge' : ''}`}>{card.badge.text}</span>}
@@ -415,7 +431,7 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
           src={playback.page}
           title="Twitch player"
           allow="autoplay; fullscreen"
-          ref={(frame) => frame?.focus()}
+          ref={focusPlayerFrame}
           onLoad={(e) => e.currentTarget.contentWindow?.focus()}
         />
       )}

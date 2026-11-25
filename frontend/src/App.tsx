@@ -326,11 +326,22 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
     } catch (err) { notify((err as Error).message) }
   }
 
-  function openChannel() {
+  async function openChannel() {
     const video = focusedVideo()
-    if (!video?.channel_id) return
-    if (screen.kind === 'channel' && screen.id === video.channel_id) return
-    push({ kind: 'channel', id: video.channel_id, name: video.channel })
+    if (!video) return
+    let id = video.channel_id
+    let name = video.channel
+    if (!id) {
+      // The listing did not say who uploaded it: ask the server.
+      notify('Finding the channel…')
+      try {
+        const found = await api.videoChannel(video.id)
+        id = found.channel_id
+        name = found.channel ?? name
+      } catch (err) { notify((err as Error).message); return }
+    }
+    if (screen.kind === 'channel' && screen.id === id) { notify('Already on this channel'); return }
+    push({ kind: 'channel', id, name })
   }
 
   function notify(message: string) {
@@ -466,7 +477,7 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
           void seedFocusedChannel()
           break
         case 'c':
-          openChannel()
+          void openChannel()
           break
       }
     }
