@@ -365,6 +365,9 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
 
   return (
     <main className="app profiles-page" ref={panel}>
+      {/* While a stream plays, the screens behind it must not take Tab, or focus leaves the player
+          (and Twitch's own content-warning button) for a hidden card. */}
+      <div inert={isPlaying || starting}>
       <header className="top"><div className="brand"><span className="logo" style={{ color: '#9146ff' }}>▶</span> CouchTube · Twitch</div>
         <div className="profile-label" style={{ borderColor: profile.color }}>{profile.name}</div></header>
       <h1 className="page-title">{titleOf(screen)}</h1>
@@ -423,6 +426,7 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
         {cursor && <div className="profile-actions"><button data-nav disabled={loading} onClick={loadMore}>{loading ? 'Loading…' : 'Load more'}</button></div>}
       </>}
       {note && <p className="status" role="status">{note}</p>}
+      </div>
       {playbackError && <p className="status error" role="alert">{playbackError}</p>}
       {playback?.playing && playback.page && (
         <iframe

@@ -274,7 +274,7 @@ document.addEventListener('keydown', (event) => {
   else if (key === 'ArrowUp') run(['seek', 60])
   else if (key === 'ArrowDown') run(['seek', -60])
   else if (key === 't') toggleChat()
-  else if (key === 'Enter') { if (!playing) acceptGate() }
+  else if (key === 'Enter') acceptGate()
   else if (key === 'i') info(4000)
 })
 
@@ -333,15 +333,14 @@ function start() {
   })
   player.addEventListener(Twitch.Player.READY, () => {
     ready = true
-    // Still not playing a few seconds on: Twitch may be asking about mature content (Enter accepts).
-    setTimeout(() => { if (!playing && !finished) show('Content warning? Press Enter, then Tab and Enter', 8000) }, 5000)
+        // Twitch reports "playing" even while its content warning covers the video, so always offer the way in.
+    setTimeout(() => { if (!finished) show('Content warning showing? Press Enter, then Tab, then Enter', 8000) }, 4000)
     player.setMuted(false)
     player.play()
   })
   player.addEventListener(Twitch.Player.PLAYING, () => {
     if (!playing) info(3000)
     playing = true
-    endGateFocus()
     document.getElementById('wait').classList.add('off')
   })
   // Autoplay can be refused; the first key press then starts it.
