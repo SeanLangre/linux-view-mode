@@ -218,6 +218,16 @@ export const twitchPlayClip = (clip: string) => playback<{ status: string }>('tw
 export const twitchChannel = (login: string, kind: 'vods' | 'clips', cursor?: string, refresh = false) =>
   playback<TwitchChannelPage>(`twitch/channel/${encodeURIComponent(login)}${twitchQuery({ kind, cursor }, refresh)}`)
 export const twitchStatus = () => playback<{ source: 'official' | 'unofficial' }>('twitch/status')
+export type TwitchAdBlocking = { enabled: boolean; restart_required: boolean }
+export const twitchAdBlocking = () => playback<TwitchAdBlocking>('twitch/ad-blocking')
+export async function setTwitchAdBlocking(enabled: boolean): Promise<TwitchAdBlocking> {
+  const res = await fetch('/api/twitch/ad-blocking', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(data?.error ?? `request failed (${res.status})`)
+  return data
+}
 export const twitchCategories = (cursor?: string, refresh = false) =>
   playback<TwitchPage<TwitchCategory>>(`twitch/categories${twitchQuery({ cursor }, refresh)}`)
 /** Live streams of one category, or the most watched on all of Twitch. */

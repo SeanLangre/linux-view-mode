@@ -12,6 +12,7 @@ type Screen =
   | { kind: 'category'; id: string; name: string }
   | { kind: 'search' }
   | { kind: 'remote' }
+  | { kind: 'settings' }
   | { kind: 'channel'; login: string; name: string; tab: 'vods' | 'clips' }
 type Entry = { screen: Screen; focus: number }
 type Target =
@@ -34,6 +35,7 @@ const HOME_MENU = [
   { label: 'Categories', note: 'Browse by game or topic', screen: { kind: 'categories' } as Screen },
   { label: 'Search', note: 'Find a channel', screen: { kind: 'search' } as Screen },
   { label: 'Phone remote', note: 'Pause, volume and chat from a phone', screen: { kind: 'remote' } as Screen },
+  { label: 'Settings', note: 'Twitch ad blocking', screen: { kind: 'settings' } as Screen },
 ]
 const viewers = (count: number) => `${new Intl.NumberFormat('en', { notation: 'compact' }).format(count)} watching`
 
@@ -96,7 +98,7 @@ async function fetchPage(screen: Screen, profileId: string, query: string, curso
 const screenKey = (screen: Screen, query: string) =>
   screen.kind === 'category' ? `category:${screen.id}` : screen.kind === 'channel' ? `channel:${screen.login}:${screen.tab}` : screen.kind === 'search' ? `search:${query}` : screen.kind
 const titleOf = (screen: Screen) =>
-  ({ home: 'Twitch', remote: 'Phone remote', following: 'Following', live: 'Top live streams', history: 'History', categories: 'Categories', search: 'Search Twitch' }[screen.kind as string]
+  ({ home: 'Twitch', remote: 'Phone remote', settings: 'Settings', following: 'Following', live: 'Top live streams', history: 'History', categories: 'Categories', search: 'Search Twitch' }[screen.kind as string]
     ?? (screen.kind === 'category' ? screen.name : screen.kind === 'channel' ? `${screen.name} · ${screen.tab === 'vods' ? 'Past broadcasts' : 'Top clips'}` : ''))
 
 /** The Twitch screens after a profile is chosen: Home, Top live, Categories, a category, Search. */
@@ -131,8 +133,35 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
   const entry = stack[stack.length - 1]
   const screen = entry.screen
   const key = screenKey(screen, query)
-  const isGrid = screen.kind !== 'home' && screen.kind !== 'remote'
+  const isGrid = screen.kind !== 'home' && screen.kind !== 'remote' && screen.kind !== 'settings'
   const [remote, setRemote] = useState<api.RemoteInfo | null>(null)
+  const [adBlocking, setAdBlocking] = useState<api.TwitchAdBlocking | null>(null)
+  const [settingBusy, setSettingBusy] = useState(false)
+
+  useEffect(() => {
+    if (screen.kind !== 'settings') return
+    let active = true
+    api.twitchAdBlocking().then((settings) => {
+      if (active) setAdBlocking((previous) => ({
+        ...settings, restart_required: previous?.restart_required || settings.restart_required,
+      }))
+    }, (error: Error) => { if (active) setNote(error.message) })
+    return () => { active = false }
+  }, [screen.kind])
+
+  async function toggleAdBlocking() {
+    if (!adBlocking || settingBusy) return
+    setSettingBusy(true)
+    setNote(null)
+    try {
+      const settings = await api.setTwitchAdBlocking(!adBlocking.enabled)
+      setAdBlocking({ ...settings, restart_required: adBlocking.restart_required || settings.restart_required })
+    } catch (error) {
+      setNote((error as Error).message)
+    } finally {
+      setSettingBusy(false)
+    }
+  }
 
   // Load the first page whenever the screen (or the search text, or a refresh) changes.
   useEffect(() => {
@@ -377,6 +406,16 @@ export default function TwitchHome({ profile, onProfile, onService }: { profile:
         <button type="button" data-nav className="profile-card" onClick={onService}>
           <strong>Switch service</strong><span className="profile-note">Back to YouTube or Twitch</span></button>
       </div>}
+      {screen.kind === 'settings' && <>
+        <div className="profile-grid">
+          <button type="button" data-nav role="switch" aria-checked={adBlocking?.enabled ?? false} aria-disabled={!adBlocking || settingBusy}
+            className="profile-card" onClick={() => void toggleAdBlocking()}>
+            <strong>Twitch ad blocking</strong>
+            <span className="profile-note">{settingBusy ? 'Saving…' : !adBlocking ? 'Loading…' : adBlocking.enabled ? 'On' : 'Off'}</span>
+          </button>
+        </div>
+        {adBlocking?.enabled && adBlocking.restart_required && <p className="status" role="status">Close and reopen CouchTube to finish setting up Twitch ad blocking.</p>}
+      </>}
       {screen.kind === 'remote' && remote && <>
         <div className="profile-grid">
           {remoteItems.map((item) => <button type="button" data-nav key={item.action} className="profile-card" onClick={() => void remoteAction(item.action)}>

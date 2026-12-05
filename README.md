@@ -126,7 +126,8 @@ config/mpv/     Legacy mpv settings, keys, SponsorBlock script
 config/firefox/ Account preferences and extension policy
 docs/            Design notes, server setup, roadmap
 deploy/         install script and systemd units
-packaging/      AppImage build
+packaging/      AppImage launcher and desktop entry
+build-appimage.sh AppImage build script
 tests/          Smoke tests
 TODO.md         Checklist
 ```
@@ -151,7 +152,7 @@ Build it from a checkout:
 ```bash
 sudo pacman -S --needed rust nodejs npm librsvg   # librsvg provides rsvg-convert
 # appimagetool: from the AUR (appimagetool-bin) or https://github.com/AppImage/appimagetool/releases, on PATH
-./packaging/build-appimage.sh
+./build-appimage.sh
 ```
 
 The script runs `npm ci && npm run build` in `frontend/`, builds the backend with `cargo build --release` (with the home and project paths removed from the binary), assembles `target/AppDir` from `packaging/AppRun`, `packaging/couchtube.desktop` and an icon made from `frontend/public/favicon.svg`, and writes `CouchTube-<arch>.AppImage` (for example `CouchTube-x86_64.AppImage`) to the repository root. The file is in `.gitignore`.
@@ -165,7 +166,9 @@ chmod +x CouchTube-x86_64.AppImage
 
 It starts the backend, waits for `/api/health`, and opens `firefox --kiosk` on it; closing Firefox (**Alt+F4**) also stops the backend. The settings above (`COUCHTUBE_PORT`, `COUCHTUBE_DATA_DIR`, …) work the same, and profiles are kept in the same data folder as a normal install.
 
+Open **Twitch → Settings → Twitch ad blocking** to turn on VAFT. The first setup downloads uBlock Origin and VAFT for CouchTube's kiosk Firefox profile. Close and reopen CouchTube once when prompted. The setting persists across AppImage updates.
+
 Differences from `deploy/install.sh`:
 - No systemd units, so no auto-start, crash restart, or daily sign-in refresh.
-- The Firefox extension policy (uBlock Origin, SponsorBlock) isn't installed; copy `config/firefox/policies.json` to `/etc/firefox/policies/` by hand if you want it.
+- The AppImage uses the host's Firefox policy for system-managed extensions such as SponsorBlock.
 - AppImages need FUSE 2 (`sudo pacman -S fuse2`). Without it, run `./CouchTube-x86_64.AppImage --appimage-extract-and-run`.

@@ -19,6 +19,7 @@ mod profiles;
 mod remote;
 mod thumbs;
 mod twitch;
+mod twitch_adblock;
 mod ytdlp;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -95,9 +96,14 @@ async fn main() -> Result<()> {
          user_pref(\"privacy.trackingprotection.enabled\", false);\n\
          user_pref(\"privacy.trackingprotection.socialtracking.enabled\", false);\n\
          user_pref(\"privacy.partition.network_state\", false);\n\
+         user_pref(\"extensions.autoDisableScopes\", 14);\n\
          user_pref(\"browser.contentblocking.category\", \"custom\");\n",
     )
     .context("could not write the kiosk preferences")?;
+    let twitch_adblock = std::sync::Arc::new(twitch_adblock::Adblock::new(kiosk_profile, port));
+    if let Err(error) = twitch_adblock.resume().await {
+        tracing::warn!("Could not restore Twitch ad blocking: {error:#}");
+    }
     let pair_port = match std::env::var("COUCHTUBE_PAIR_PORT") {
         Ok(p) => p.parse().context("COUCHTUBE_PAIR_PORT must be a port number")?,
         Err(_) => DEFAULT_PAIR_PORT,
@@ -123,6 +129,7 @@ async fn main() -> Result<()> {
         profiles,
         transition: Default::default(),
         twitch: twitch::Source::from_env(),
+        twitch_adblock,
     };
     remote.resume(state.clone()).await;
     let tracked = state.clone();

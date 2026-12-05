@@ -319,13 +319,21 @@ function startClip() {
   document.getElementById('player').appendChild(frame)
 }
 
-function start() {
+async function start() {
   if (kind === 'clip') { startClip(); return }
   if (!channel && !video) { finish('error', { code: SCRIPT_FAILED }); return }
+  const parent = [location.hostname]
+  try {
+    const response = await fetch('/api/twitch/ad-blocking', { cache: 'no-store', signal: AbortSignal.timeout(1000) })
+    if (response.ok) {
+      const settings = await response.json()
+      if (settings.parent) parent.push(settings.parent)
+    }
+  } catch { /* Playback is independent of the ad blocking setting. */ }
+  if (finished) return
   player = new Twitch.Player('player', {
     ...(video ? { video: `v${video}`, time: startAt ? `${Math.floor(startAt / 3600)}h${Math.floor((startAt % 3600) / 60)}m${startAt % 60}s` : '0s' } : { channel }),
-    // Twitch only embeds on the hosts it is told about: this page's own (127.0.0.1 or localhost).
-    parent: [location.hostname],
+    parent,
     width: '100%',
     height: '100%',
     autoplay: true,

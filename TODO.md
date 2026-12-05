@@ -13,7 +13,7 @@ Everything below was built on 2026-11-08/09 and is **uncommitted**. Suggested co
 - [ ] On the TV: after the kiosk has been idle, Home opens instantly with the old lists and updates by itself; offline, saved lists and thumbnails still show; **U** forces a fresh list; check the size of `~/.local/share/couchtube/thumbs`
 
 **Build version**
-- [ ] Look at it on the TV: bottom-right of the service choice and both profile screens, `v0.1.0 · <commit>` (`-dirty` if tracked files had uncommitted changes, `unknown` if built outside a git checkout, e.g. from a tarball). Check that `deploy/install.sh` and the AppImage build (`packaging/build-appimage.sh`) show the commit. Bump `version` in `Cargo.toml` when you cut a release
+- [ ] Look at it on the TV: bottom-right of the service choice and both profile screens, `v0.1.0 · <commit>` (`-dirty` if tracked files had uncommitted changes, `unknown` if built outside a git checkout, e.g. from a tarball). Check that `deploy/install.sh` and the AppImage build (`build-appimage.sh`) show the commit. Bump `version` in `Cargo.toml` when you cut a release
 
 **Twitch: what is left**
 - [ ] Step 4 with a real login (the checklist is in the section below)

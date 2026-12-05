@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds CouchTube-<arch>.AppImage in the repository root. Needs cargo, npm, appimagetool, rsvg-convert.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 
 (cd frontend && npm ci && npm run build)
 # Keep the build machine's home and project paths out of the binary.

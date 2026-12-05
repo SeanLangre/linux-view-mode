@@ -47,4 +47,9 @@ done
 # Its own profile and instance, as in couchtube-kiosk.service: the window is then a real
 # process that ends when it is closed, and never attaches to the user's normal Firefox.
 mkdir -p "$DATA/kiosk-firefox"
-firefox --kiosk --new-instance --no-remote --profile "$DATA/kiosk-firefox" "$URL"
+KIOSK_HOME="$DATA/kiosk-firefox/home"
+if [ -d "$KIOSK_HOME" ]; then
+    HOME="$KIOSK_HOME" firefox --kiosk --new-instance --no-remote --profile "$DATA/kiosk-firefox" "$URL"
+else
+    firefox --kiosk --new-instance --no-remote --profile "$DATA/kiosk-firefox" "$URL"
+fi
