@@ -1,12 +1,13 @@
 # CouchTube
 
-A fullscreen, keyboard-only app for a TV. It runs on an Arch Linux box connected to the TV over HDMI and is used from the couch with a wireless keyboard: browse with the arrow keys, press Enter, and it plays fullscreen with no ads. It has three modes, chosen on the first screen:
+A fullscreen, keyboard-only app for a TV. It runs on an Arch Linux box connected to the TV over HDMI and is used from the couch with a wireless keyboard: browse with the arrow keys, press Enter, and it plays fullscreen with no ads. It has four modes, chosen on the first screen:
 
 | Mode | What it is | Documentation |
 |---|---|---|
 | **YouTube** | Search, channels, your account's feeds, For You, resume and a queue | [`docs/README-youtube.md`](docs/README-youtube.md) |
 | **Twitch** | Live streams, categories, channels, past broadcasts and clips, Following, chat | [`docs/README-twitch.md`](docs/README-twitch.md) (in progress) |
 | **Music** | Search songs, playlists, favorites, queue and lyrics; songs are downloaded and played from their files | [`docs/README-music.md`](docs/README-music.md) |
+| **SVT Play** | Swedish public TV: SVT's rows, categories, search, series by season, the live channels, resume (no profiles) | [`docs/README-svt.md`](docs/README-svt.md) (step 1) |
 
 - **Backend:** Rust + Axum on `127.0.0.1:7878`. Runs `yt-dlp` for search, channel pages and music downloads, tracks playback, and plays video in the Firefox window (YouTube's and Twitch's embedded players), with an audio-only `mpv` for music (and `mpv` as the legacy video fallback).
 - **Frontend:** React + TypeScript + Vite, shown in Firefox kiosk mode.
@@ -39,7 +40,7 @@ cargo run
 firefox --kiosk http://127.0.0.1:7878
 ```
 
-CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch** or **Music** (the one used last is highlighted). Each mode has its own **Who’s …?** screen and its own profiles, separate from the others. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
+CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music** or **SVT Play** (the one used last is highlighted). Each mode has its own **Who’s …?** screen and its own profiles, separate from the others. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
 
 Firefox in kiosk mode has no window controls: close it with **Alt+F4**.
 

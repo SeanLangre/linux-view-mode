@@ -2,6 +2,11 @@
 
 Checklist for the [roadmap](docs/roadmap.md). Remove items once they are verified on screen.
 
+## Planned modes
+
+- [ ] SVT Play mode, step 1 (built 2026-12-11, see [`docs/README-svt.md`](docs/README-svt.md); checked against the real SVT in headless Firefox/Chromium, **not seen on the TV**): the SVT Play tile; Home rows load with pictures; Live channels play (SVT 1/2/24, Barn, Kunskapskanalen); Categories, Search (`/`) and a series' seasons; a programme plays, Esc, play again: it resumes and shows in Continue watching; **R** starts from the beginning; **C** subtitles; seek with the arrows; check that 1080p plays smoothly on the RN96 (H.264 is chosen first)
+- [ ] movies from local -mode
+
 ## Next: continue here (written 2026-11-09)
 
 Everything below was built on 2026-11-08/09 and is **uncommitted**. Suggested commits: (1) Twitch step 4 (sign-in, Following), (2) caching and thumbnails, (3) build version, (4) the test cleanup and the Firefox-player rewrite of `feeds_smoke.py`, (5) docs.

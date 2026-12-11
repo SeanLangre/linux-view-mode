@@ -19,6 +19,13 @@ pub struct Playback {
     session: Arc<Mutex<Option<Session>>>,
     /// The Twitch broadcast being watched, if any: only its position is kept.
     twitch: Arc<Mutex<Option<TwitchSession>>>,
+    /// The SVT Play video being watched, if any: its position is kept for the whole box.
+    svt: Arc<Mutex<Option<SvtSession>>>,
+}
+struct SvtSession {
+    token: u64,
+    video: String,
+    last_saved: Instant,
 }
 struct TwitchSession {
     token: u64,
@@ -43,6 +50,7 @@ impl Playback {
             db,
             session: Default::default(),
             twitch: Default::default(),
+            svt: Default::default(),
         }
     }
     // Callers hold AppState.transition for every mutation/tick.
@@ -99,18 +107,39 @@ impl Playback {
         self.player.play_twitch_clip(slug).await?;
         Ok(())
     }
+    /// Watch an SVT Play video from its saved position unless `start` says otherwise.
+    pub async fn play_svt(&self, video: &str, start: Option<f64>, title: &str, art: &str) -> Result<()> {
+        self.stop().await?;
+        let start = match start {
+            Some(start) => Some(start),
+            None => self.db.svt_resume(video).await?,
+        };
+        let token = self.player.play_svt(video, start).await?;
+        self.db.svt_begin(video, title, art).await?;
+        *self.svt.lock().await = Some(SvtSession { token, video: video.to_owned(), last_saved: Instant::now() });
+        Ok(())
+    }
+    /// Watch an SVT live channel: nothing to resume, so no session is kept.
+    pub async fn play_svt_channel(&self, channel: &str) -> Result<()> {
+        self.stop().await?;
+        self.player.play_svt_channel(channel).await?;
+        Ok(())
+    }
     pub async fn stop(&self) -> Result<()> {
         let status = self.player.status().await?;
         self.save(&status, true, false).await?;
         self.save_twitch(&status, true, false).await?;
+        self.save_svt(&status, true, false).await?;
         self.player.stop().await?;
         for ended in self.player.take_ended().await? {
             self.save(&ended.status, true, ended.reason == EndReason::Finished)
                 .await?;
             self.save_twitch(&ended.status, true, ended.reason == EndReason::Finished).await?;
+            self.save_svt(&ended.status, true, ended.reason == EndReason::Finished).await?;
         }
         *self.session.lock().await = None;
         *self.twitch.lock().await = None;
+        *self.svt.lock().await = None;
         Ok(())
     }
     pub async fn next(&self, account: Account) -> Result<bool> {
@@ -126,10 +155,12 @@ impl Playback {
         let status = self.player.status().await?;
         self.save(&status, false, false).await?;
         self.save_twitch(&status, false, false).await?;
+        self.save_svt(&status, false, false).await?;
         for ended in self.player.take_ended().await? {
             self.save(&ended.status, true, ended.reason == EndReason::Finished)
                 .await?;
             self.save_twitch(&ended.status, true, ended.reason == EndReason::Finished).await?;
+            self.save_svt(&ended.status, true, ended.reason == EndReason::Finished).await?;
             let account = {
                 let mut session = self.session.lock().await;
                 if session
@@ -158,6 +189,19 @@ impl Playback {
         let Some(position) = status.position else { return Ok(()) };
         if force || session.last_saved.elapsed() >= Duration::from_secs(5) {
             self.db.twitch_save_progress(&session.profile, &session.video, position, status.duration, completed).await?;
+            session.last_saved = Instant::now();
+        }
+        Ok(())
+    }
+    /// Keeps an SVT video's position: every 5 s while it plays, and when it ends.
+    async fn save_svt(&self, status: &Status, force: bool, completed: bool) -> Result<()> {
+        let mut session = self.svt.lock().await;
+        let Some(session) = session.as_mut().filter(|s| Some(s.token) == status.session) else {
+            return Ok(());
+        };
+        let Some(position) = status.position else { return Ok(()) };
+        if force || session.last_saved.elapsed() >= Duration::from_secs(5) {
+            self.db.svt_save_progress(&session.video, position, status.duration, completed).await?;
             session.last_saved = Instant::now();
         }
         Ok(())

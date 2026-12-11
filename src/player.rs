@@ -53,8 +53,8 @@ struct Launch {
     start: Option<f64>,
     firefox: Option<PathBuf>,
     subtitles: Option<String>,
-    /// A live Twitch stream: always the browser page, no progress, and no mpv to fall back to.
-    twitch: bool,
+    /// Twitch or SVT Play: always their own browser page, and no mpv to fall back to.
+    embedded: bool,
 }
 /// How the Firefox page says playback ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +141,20 @@ fn twitch_error(id: &str, code: i64) -> String {
     }
 }
 
+/// The message for an SVT Play page that gave up (the codes come from `svt::Playable`, `-5` is the
+/// browser not decoding any of the streams, `-3` the backend's own start timeout).
+fn svt_error(code: i64) -> String {
+    match code {
+        -4 => "SVT Play has no stream for this here. Many programmes can only be watched in Sweden.".into(),
+        -5 => "This browser cannot play SVT's video format.".into(),
+        -6 => "This programme is copy-protected and cannot be played here.".into(),
+        -7 => "SVT Play has no stream for this right now. It may not have been shown yet, or it has expired.".into(),
+        -8 => "SVT Play does not know this programme.".into(),
+        -3 => "SVT Play did not start playing. Check the network and try again.".into(),
+        _ => "SVT Play could not play this. Try again.".into(),
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
     pub playing: bool,
@@ -206,7 +220,7 @@ impl Player {
             start,
             firefox: firefox.map(Path::to_path_buf),
             subtitles: subtitles.map(str::to_owned),
-            twitch: false,
+            embedded: false,
         };
         let sequence = inner.sequence + 1;
         let running = if inner.web {
@@ -224,7 +238,7 @@ impl Player {
         if !crate::helix::is_login(login) {
             bail!("invalid Twitch channel name");
         }
-        self.start_twitch(format!("twitch:{login}"), |sequence| format!("/twitch.html?c={login}&s={sequence}")).await
+        self.start_embedded(format!("twitch:{login}"), |sequence| format!("/twitch.html?c={login}&s={sequence}")).await
     }
     /// Plays a past broadcast (digits only) from `start` seconds. Its id is `twitch:vod:<id>` (not `twitch:v<id>`, which could be a channel called v1).
     pub async fn play_twitch_video(&self, video: &str, start: Option<f64>) -> Result<u64> {
@@ -232,22 +246,37 @@ impl Player {
             bail!("invalid Twitch video id");
         }
         let start = start.filter(|s| s.is_finite() && *s >= 1.0).map_or(0, |s| s as u64);
-        self.start_twitch(format!("twitch:vod:{video}"), |sequence| format!("/twitch.html?v={video}&t={start}&s={sequence}")).await
+        self.start_embedded(format!("twitch:vod:{video}"), |sequence| format!("/twitch.html?v={video}&t={start}&s={sequence}")).await
     }
     /// Plays a clip. Its id is `twitch:clip:<slug>`; clips have no position to resume.
     pub async fn play_twitch_clip(&self, slug: &str) -> Result<u64> {
         if !crate::gql::is_slug(slug) {
             bail!("invalid Twitch clip");
         }
-        self.start_twitch(format!("twitch:clip:{slug}"), |sequence| format!("/twitch.html?clip={slug}&s={sequence}")).await
+        self.start_embedded(format!("twitch:clip:{slug}"), |sequence| format!("/twitch.html?clip={slug}&s={sequence}")).await
     }
-    async fn start_twitch(&self, id: String, page: impl FnOnce(u64) -> String) -> Result<u64> {
+    /// Plays an SVT Play video on `/svt.html` from `start` seconds. Its id is `svt:<video id>`.
+    pub async fn play_svt(&self, video: &str, start: Option<f64>) -> Result<u64> {
+        if !crate::svt::is_id(video) {
+            bail!("invalid SVT video id");
+        }
+        let start = start.filter(|s| s.is_finite() && *s >= 1.0).map_or(0, |s| s as u64);
+        self.start_embedded(format!("svt:{video}"), |sequence| format!("/svt.html?v={video}&t={start}&s={sequence}")).await
+    }
+    /// Plays an SVT live channel (`ch-svt1`, …). Its id is `svt:live:<channel>`.
+    pub async fn play_svt_channel(&self, channel: &str) -> Result<u64> {
+        if !crate::svt::is_channel(channel) {
+            bail!("invalid SVT channel");
+        }
+        self.start_embedded(format!("svt:live:{channel}"), |sequence| format!("/svt.html?c={channel}&s={sequence}")).await
+    }
+    async fn start_embedded(&self, id: String, page: impl FnOnce(u64) -> String) -> Result<u64> {
         let mut inner = self.0.lock().await;
         inner.stop().await?;
         inner.error = None;
-        let launch = Launch { start: None, firefox: None, subtitles: None, twitch: true };
+        let launch = Launch { start: None, firefox: None, subtitles: None, embedded: true };
         let sequence = inner.sequence + 1;
-        let running = inner.launch_twitch_page(id, page(sequence), sequence, &launch);
+        let running = inner.launch_embedded_page(id, page(sequence), sequence, &launch);
         inner.sequence = sequence;
         inner.running = Some(running);
         Ok(sequence)
@@ -427,8 +456,8 @@ impl Inner {
         }
     }
 
-    /// A Twitch session: the page plays a channel, broadcast or clip and reports like the YouTube page does.
-    fn launch_twitch_page(&self, id: String, page: String, sequence: u64, launch: &Launch) -> Running {
+    /// A Twitch or SVT Play session: the page plays the stream and reports like the YouTube page does.
+    fn launch_embedded_page(&self, id: String, page: String, sequence: u64, launch: &Launch) -> Running {
         Running {
             child: None,
             directory: PathBuf::new(),
@@ -467,10 +496,10 @@ impl Inner {
             let mut running = self.running.take().expect("running player");
             running.finish().await;
             if let Outcome::Error(code) = outcome {
-                if running.launch.twitch {
-                    // There is no mpv fallback for Twitch: say what went wrong and stop.
-                    tracing::warn!(stream=%running.id, code, "the Twitch player could not play this stream");
-                    self.error = Some(twitch_error(&running.id, code));
+                if running.launch.embedded {
+                    // There is no mpv fallback for Twitch or SVT Play: say what went wrong and stop.
+                    tracing::warn!(stream=%running.id, code, "the embedded player could not play this stream");
+                    self.error = Some(if running.id.starts_with("svt:") { svt_error(code) } else { twitch_error(&running.id, code) });
                     self.ended.push_back(Ended { status: running.status(), reason: EndReason::Failed });
                     return Ok(());
                 }
@@ -803,6 +832,32 @@ mod tests {
             assert!(player.play_twitch(bad).await.is_err(), "{bad:?}");
         }
         assert!(!player.status().await.unwrap().playing);
+    }
+
+    #[tokio::test]
+    async fn svt_videos_and_channels_play_on_their_own_page_without_mpv() {
+        let player = Player::new("config/mpv".into()).unwrap();
+        let session = player.play_svt("eyBd9aj", Some(61.9)).await.unwrap();
+        let status = player.status().await.unwrap();
+        assert_eq!(status.page, Some(format!("/svt.html?v=eyBd9aj&t=61&s={session}")));
+        assert_eq!(status.id.as_deref(), Some("svt:eyBd9aj"));
+        // No stream here (for example "only in Sweden"): SVT's message, no mpv, the session is over.
+        player.web_report(WebReport { session, outcome: Some("error".into()), code: Some(-4), ..Default::default() }).await;
+        let status = player.status().await.unwrap();
+        assert!(!status.playing);
+        assert!(status.error.unwrap().contains("Sweden"));
+        player.take_ended().await.unwrap();
+        let session = player.play_svt_channel("ch-svt1").await.unwrap();
+        let status = player.status().await.unwrap();
+        assert_eq!(status.page, Some(format!("/svt.html?c=ch-svt1&s={session}")));
+        assert_eq!(status.id.as_deref(), Some("svt:live:ch-svt1"));
+        player.stop().await.unwrap();
+        for bad in ["", "a/b", "a&b=c", "ab"] {
+            assert!(player.play_svt(bad, None).await.is_err(), "{bad:?}");
+        }
+        for bad in ["svt1", "ch-a&b", "ch-"] {
+            assert!(player.play_svt_channel(bad).await.is_err(), "{bad:?}");
+        }
     }
 
     #[tokio::test]

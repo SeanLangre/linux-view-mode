@@ -101,6 +101,11 @@ impl Database {
                 PRIMARY KEY(profile_id, video_id)
             );
             INSERT OR IGNORE INTO twitch_profiles(id, name, color) VALUES ('guest', 'Guest', '#707887');
+            CREATE TABLE IF NOT EXISTS svt_progress (
+                video_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', art TEXT NOT NULL DEFAULT '',
+                position REAL NOT NULL DEFAULT 0, duration REAL, completed INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
             CREATE TABLE IF NOT EXISTS music_profiles (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL,
                 created_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -552,6 +557,65 @@ impl Database {
                 params![profile, video, position, duration, completed],
             )?;
             Ok(())
+        })
+        .await
+    }
+
+    /// SVT Play has no profiles: one resume list for the box. Called when a video starts, so the
+    /// Continue watching row has a title and picture for it.
+    pub async fn svt_begin(&self, video: &str, title: &str, art: &str) -> Result<()> {
+        let (video, title, art) = (video.to_owned(), title.to_owned(), art.to_owned());
+        self.with(move |db| {
+            db.execute(
+                "INSERT INTO svt_progress(video_id,title,art) VALUES (?1,?2,?3) ON CONFLICT(video_id) DO UPDATE SET title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE svt_progress.title END,art=CASE WHEN excluded.art<>'' THEN excluded.art ELSE svt_progress.art END,updated_at=unixepoch()",
+                params![video, title, art],
+            )?;
+            // Only the newest few hundred are worth keeping.
+            db.execute("DELETE FROM svt_progress WHERE video_id NOT IN (SELECT video_id FROM svt_progress ORDER BY updated_at DESC LIMIT 500)", [])?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn svt_save_progress(&self, video: &str, position: f64, duration: Option<f64>, completed: bool) -> Result<()> {
+        let video = video.to_owned();
+        self.with(move |db| {
+            db.execute(
+                "INSERT INTO svt_progress(video_id,position,duration,completed) VALUES (?1,?2,?3,?4) ON CONFLICT(video_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=unixepoch()",
+                params![video, position, duration, completed],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Where to resume an SVT video: not when finished, not within the first 5 s or the last 5 s.
+    pub async fn svt_resume(&self, video: &str) -> Result<Option<f64>> {
+        let video = video.to_owned();
+        self.with(move |db| Ok(db.query_row("SELECT position FROM svt_progress WHERE video_id=?1 AND completed=0 AND position>=5 AND (duration IS NULL OR position < duration-5)", params![video], |r| r.get(0)).optional()?)).await
+    }
+
+    /// The saved state of the given SVT videos: `(position, duration, completed)` by id.
+    pub async fn svt_progress_for(&self, videos: Vec<String>) -> Result<std::collections::HashMap<String, (f64, Option<f64>, bool)>> {
+        self.with(move |db| {
+            let mut statement = db.prepare("SELECT position,duration,completed FROM svt_progress WHERE video_id=?1")?;
+            let mut found = std::collections::HashMap::new();
+            for id in videos {
+                if let Some(row) = statement.query_row(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()? {
+                    found.insert(id, row);
+                }
+            }
+            Ok(found)
+        })
+        .await
+    }
+
+    /// Unfinished SVT videos, most recent first: `(id, title, art)`.
+    pub async fn svt_continue(&self) -> Result<Vec<(String, String, String)>> {
+        self.with(|db| {
+            let mut statement = db.prepare("SELECT video_id,title,art FROM svt_progress WHERE completed=0 AND position>=5 AND (duration IS NULL OR position < duration-5) ORDER BY updated_at DESC LIMIT 24")?;
+            let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
         .await
     }

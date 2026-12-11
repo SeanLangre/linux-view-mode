@@ -163,7 +163,7 @@ export async function removeProfile(id: string) {
   if (!response.ok) throw new Error(body?.error ?? `request failed (${response.status})`)
 }
 
-export type Mode = 'youtube' | 'twitch' | 'music'
+export type Mode = 'youtube' | 'twitch' | 'music' | 'svt'
 export const getMode = () => playback<{ mode: Mode | null }>('mode').then((r) => r.mode)
 export const setMode = (mode: Mode) =>
   fetch('/api/mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) })
@@ -369,3 +369,34 @@ export const clearMusicDownloads = () => music<{ removed: number }>('DELETE', 'd
 export const musicSettings = () => music<MusicSettings>('GET', 'settings')
 export const setMusicCacheLimit = (cacheLimit: number) => music<MusicSettings>('PUT', 'settings', { cache_limit: cacheLimit })
 export const musicPlaylists = () => music<{ playlists: MusicPlaylist[] }>('GET', 'playlists').then((r) => r.playlists)
+
+/** SVT Play: one card on a screen. `kind` says what Enter does (see `src/svt.rs`). */
+export type SvtCard = {
+  kind: 'video' | 'title' | 'category' | 'channel'
+  id: string
+  title: string
+  meta: string
+  art: string
+  length: string | null
+  live: boolean
+  /** Where an unfinished video stopped, in seconds (kept on this box). */
+  resume: number | null
+  completed: boolean
+}
+export type SvtSection = { id: string; title: string; cards: SvtCard[] }
+export type SvtScreen = { title: string; description: string; sections: SvtSection[] }
+const svtQuery = (refresh: boolean, extra: Record<string, string> = {}) => {
+  const query = new URLSearchParams(extra)
+  if (refresh) query.set('refresh', 'true')
+  const text = query.toString()
+  return text ? `?${text}` : ''
+}
+export const svtStart = (refresh = false) => playback<SvtScreen>(`svt/start${svtQuery(refresh)}`)
+export const svtChannels = (refresh = false) => playback<SvtScreen>(`svt/channels${svtQuery(refresh)}`)
+export const svtCategories = (refresh = false) => playback<SvtScreen>(`svt/categories${svtQuery(refresh)}`)
+export const svtCategory = (id: string, refresh = false) => playback<SvtScreen>(`svt/category/${encodeURIComponent(id)}${svtQuery(refresh)}`)
+export const svtTitle = (id: string, refresh = false) => playback<SvtScreen>(`svt/title/${encodeURIComponent(id)}${svtQuery(refresh)}`)
+export const svtSearch = (q: string, refresh = false) => playback<SvtScreen>(`svt/search${svtQuery(refresh, { q })}`)
+/** Plays a video in the CouchTube window from its saved position (or `start`); the page comes from `playerStatus()`. */
+export const svtPlay = (card: SvtCard, start?: number) =>
+  playback<{ status: string }>('svt/play', card.kind === 'channel' ? { channel: card.id } : { video: card.id, start, title: card.title, art: card.art })

@@ -327,7 +327,7 @@ button:disabled, select:disabled { opacity: 0.5; }
 .build-version { position: fixed; right: 1rem; bottom: 0.5rem; z-index: 5; font-size: 0.7rem; color: var(--muted); opacity: 0.7; pointer-events: none; }
 
 /* First screen: choose YouTube, Twitch or Music. */
-.mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; margin-top: 3rem; max-width: 90rem; }
+.mode-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem; margin-top: 3rem; max-width: 90rem; }
 .mode-card { padding: 2.4rem 1.2rem; }
 .mode-card .profile-avatar { width: 7rem; height: 7rem; font-size: 3.5rem; }
 .mode-card strong { font-size: 1.8rem; }
@@ -395,3 +395,7 @@ button:disabled, select:disabled { opacity: 0.5; }
 .m-picks { display: grid; gap: 0.5rem; }
 .m-picks button, .m-dialog form button { text-align: left; background: var(--surface-2); }
 .m-picks button:focus, .m-dialog form button:focus { outline: 0.2rem solid var(--focus); }
+
+/* SVT Play: the Home menu sits in a row above SVT's own rows. */
+.svt-menu { flex: 0 0 auto; min-width: 17rem; text-align: left; }
+.svt-description { max-width: 70rem; margin: 0 0 0.6rem; }

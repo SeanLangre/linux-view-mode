@@ -476,6 +476,16 @@ async fn command(State(lan): State<Lan>, headers: HeaderMap, Json(body): Json<Co
             }
         };
     }
+    // SVT Play: the playback controls above work; links and the queue do not (yet).
+    if db.mode().await.ok().flatten().as_deref() == Some("svt") {
+        return match body.cmd.as_str() {
+            "stop" => match lan.app.playback.stop().await {
+                Ok(()) => Json(json!({"ok": true})).into_response(),
+                Err(_) => failure(StatusCode::BAD_GATEWAY, "the TV could not do that"),
+            },
+            _ => failure(StatusCode::BAD_REQUEST, "SVT Play cannot do that from the phone yet"),
+        };
+    }
     let id = body.value.as_ref().and_then(Value::as_str).and_then(video_id);
     let result = match (body.cmd.as_str(), id) {
         ("stop", _) => lan.app.playback.stop().await,

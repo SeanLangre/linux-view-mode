@@ -17,6 +17,7 @@ mod playback;
 mod player;
 mod profiles;
 mod remote;
+mod svt;
 mod thumbs;
 mod twitch;
 mod twitch_adblock;
@@ -129,6 +130,7 @@ async fn main() -> Result<()> {
         profiles,
         transition: Default::default(),
         twitch: twitch::Source::from_env(),
+        svt: svt::Svt::from_env(),
         twitch_adblock,
     };
     remote.resume(state.clone()).await;
