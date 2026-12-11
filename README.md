@@ -62,7 +62,8 @@ and open `http://127.0.0.1:5173`. Vite forwards `/api` calls to the backend (wit
 | `COUCHTUBE_PAIR_PORT` | `7879` | Port for the phone keyboard used during sign-in (listens on all interfaces, see below) |
 | `COUCHTUBE_REMOTE_PORT` | `7880` | Port for the phone remote; opened on all interfaces only while the remote is switched on (see below) |
 | `COUCHTUBE_TWITCH_CLIENT_ID`, `COUCHTUBE_TWITCH_CLIENT_SECRET` | unset | Optional. Twitch mode works without them, using Twitch's unofficial web API. Set both (from a free application at `dev.twitch.tv/console`) to switch to the official API; see [`docs/README-twitch.md`](docs/README-twitch.md). Never commit the secret |
-| `COUCHTUBE_CEC_DEVICE` | `/dev/cec0` | HDMI-CEC device used by `cec-ctl` for **Turn TV off** |
+| `COUCHTUBE_CEC_DEVICE` | `/dev/cec0` | HDMI-CEC device used by `cec-ctl` for **Turn TV off** and waking the TV |
+| `COUCHTUBE_CEC_WAKE` | on | `off` stops a key press from waking the TV |
 | `COUCHTUBE_FRONTEND` | `frontend/dist` | Folder with the built frontend |
 | `COUCHTUBE_PLAYER` | `browser` | Legacy: `mpv` plays every video in mpv; otherwise videos play in the CouchTube window |
 | `COUCHTUBE_MUSIC_AO` | mpv's own choice | Music mode: mpv audio output driver; `null` plays silently (for tests) |
@@ -70,9 +71,10 @@ and open `http://127.0.0.1:5173`. Vite forwards `/api` calls to the backend (wit
 | `COUCHTUBE_DATA_DIR` | `$XDG_DATA_HOME/couchtube` or `~/.local/share/couchtube` | Private SQLite database and account Firefox profiles |
 | `RUST_LOG` | `couchtube=info` | Log level, e.g. `couchtube=debug,tower_http=debug` |
 
-## Turn the TV off and the phone remote
+## Turning the TV on and off, and the phone remote
 
 - **Turn TV off**: shown in the YouTube Home menu only when `cec-client` (libcec) or `cec-ctl` (v4l-utils) and a `/dev/cec*` device exist. Most PC graphics cards have no CEC; a Pulse-Eight USB adapter does.
+- **Waking the TV**: with the same CEC setup, pressing any key after the keyboard has been idle for 10 minutes (or after **Turn TV off**) switches the TV on and asks it to show CouchTube's input. Keys pressed while you are using it send nothing, so the TV's input is not taken over every time. The key also does its normal job. Turn it off with `COUCHTUBE_CEC_WAKE=off`.
 - **Phone remote**: **Phone remote** in a mode's Home menu → **Turn on**, then **Pair a phone**. Scan the QR code, check the phone shows the same code as the TV, and choose **Yes**. The phone page then follows the mode you are in: in YouTube it controls pause, seek, volume, mute, subtitles, next and stop, shows the queue, and can play or queue a pasted YouTube link; in Twitch it has pause, volume, mute, chat and stop, and takes a channel name or twitch.tv link; in Music it has pause, back, next, seek, volume, shuffle and repeat, shows what plays next, and takes a song name or YouTube link. The port (`7880`) is closed until you turn the remote on. Each phone keeps a random token; the server stores only its hash, and **Forget phones** revokes all of them. It is plain HTTP, so anyone on your Wi-Fi who sniffs the traffic can copy a phone's token. Use it only on a network you trust.
 
 ## API
@@ -82,6 +84,7 @@ These endpoints are shared by all modes. Each mode's own endpoints are listed in
 | Method | Path | Returns |
 |---|---|---|
 | GET/POST/DELETE | `/api/pairing` | Phone URL and QR code (SVG) while a sign-in is in progress, otherwise 404; POST starts it (`?service=twitch` for a Twitch sign-in) before Firefox opens (the login page does this when it opens), DELETE cancels it if no window is open |
+| POST | `/api/system/wake` | A key was pressed: wakes the TV over HDMI-CEC if the keyboard had been idle; `{woke}` |
 | POST | `/api/system/exit` | Stops the kiosk service (only when it runs as the systemd unit) |
 | GET/POST | `/api/system/tv` | GET `{available}` (a CEC tool and device exist); POST `{on}` switches the TV on or to standby over HDMI-CEC |
 | GET/PUT | `/api/remote` | Phone remote state `{enabled, devices, url, svg, code, confirmed}`; PUT `{enabled}` opens or closes its LAN port |

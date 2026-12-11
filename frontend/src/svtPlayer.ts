@@ -23,7 +23,9 @@ let title = ''
 let live = Boolean(channel)
 let ready = false
 let finished = false
-let captions = false
+// Subtitles stay as you last left them (C), for programmes and live channels alike.
+const SUBTITLES_KEY = 'couchtube.svt.subtitles'
+let captions = localStorage.getItem(SUBTITLES_KEY) === 'on'
 let osdTimer = 0
 let barTimer = 0
 
@@ -140,11 +142,27 @@ function togglePause() {
 function toggleCaptions() {
   if (!hls || hls.subtitleTracks.length === 0) { show('No subtitles'); return }
   captions = !captions
-  hls.subtitleDisplay = captions
-  hls.subtitleTrack = captions ? 0 : -1
-  const track = hls.subtitleTracks[0]
-  show(captions ? `Subtitles: ${track.name || track.lang || 'on'}` : 'Subtitles off', 1500)
+  localStorage.setItem(SUBTITLES_KEY, captions ? 'on' : 'off')
+  const track = applyCaptions(hls)
+  show(captions ? `Subtitles: ${track?.name || track?.lang || 'on'}` : 'Subtitles off', 1500)
 }
+
+/** Shows or hides subtitles as `captions` says; on means the full Swedish track, not the forced one. */
+function applyCaptions(player: Hls) {
+  const tracks = player.subtitleTracks
+  const index = Math.max(0, tracks.findIndex((t) => !t.forced))
+  player.subtitleDisplay = captions
+  player.subtitleTrack = captions && tracks.length > 0 ? index : -1
+  return tracks[index]
+}
+
+// A key wakes the TV if the keyboard had been idle (the backend decides; see src/cec.rs).
+let lastActivity = 0
+document.addEventListener('keydown', () => {
+  if (Date.now() - lastActivity < 60_000) return
+  lastActivity = Date.now()
+  void fetch('/api/system/wake', { method: 'POST' }).catch(() => {})
+}, true)
 
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.altKey || event.metaKey) return
@@ -171,11 +189,15 @@ function attach(streams: string[], index: number) {
   if (index >= streams.length) { finish('error', NO_DECODER); return }
   hls?.destroy()
   let recovered = false
-  const player = new Hls({ startPosition: live ? -1 : startAt, enableWebVTT: true, renderTextTracksNatively: true })
+  const player = new Hls({
+    startPosition: live ? -1 : startAt, enableWebVTT: true, renderTextTracksNatively: true,
+    // With subtitles on, hls.js picks the Swedish track itself as soon as the stream lists it.
+    ...(captions ? { subtitlePreference: { lang: 'sv', forced: false } } : {}),
+  })
   hls = player
-  player.subtitleDisplay = false
-  player.on(Events.MANIFEST_PARSED, () => { void video.play().catch(() => {}) })
-  player.on(Events.SUBTITLE_TRACKS_UPDATED, () => { if (!captions) player.subtitleTrack = -1 })
+  player.subtitleDisplay = captions
+  player.on(Events.MANIFEST_PARSED, () => { applyCaptions(player); void video.play().catch(() => {}) })
+  player.on(Events.SUBTITLE_TRACKS_UPDATED, () => applyCaptions(player))
   player.on(Events.ERROR, (_event, data: ErrorData) => {
     if (!data.fatal || hls !== player) return
     // One recovery for a decoding hiccup; anything else moves on to the next stream.

@@ -18,7 +18,7 @@ Everything below was built on 2026-11-08/09 and is **uncommitted**. Suggested co
 - [ ] On the TV: after the kiosk has been idle, Home opens instantly with the old lists and updates by itself; offline, saved lists and thumbnails still show; **U** forces a fresh list; check the size of `~/.local/share/couchtube/thumbs`
 
 **Build version**
-- [ ] Look at it on the TV: bottom-right of the service choice and both profile screens, `v0.1.0 · <commit>` (`-dirty` if tracked files had uncommitted changes, `unknown` if built outside a git checkout, e.g. from a tarball). Check that `deploy/install.sh` and the AppImage build (`build-appimage.sh`) show the commit. Bump `version` in `Cargo.toml` when you cut a release
+- [ ] Look at it on the TV: bottom-right of the service choice and both profile screens, `v0.1.1 · <commit>` (`-dirty` if tracked files had uncommitted changes, `unknown` if built outside a git checkout, e.g. from a tarball). Check that `deploy/install.sh` and the AppImage build (`build-appimage.sh`) show the commit. Bump `version` in `Cargo.toml` when you cut a release
 
 **Twitch: what is left**
 - [ ] Step 4 with a real login (the checklist is in the section below)
@@ -29,6 +29,7 @@ Everything below was built on 2026-11-08/09 and is **uncommitted**. Suggested co
 ## Phase 7 — Polish (implemented 2026-10-25, not tried on the real TV)
 
 - [ ] HDMI-CEC: needs `cec-client` or a `/dev/cec*` device; check **Turn TV off** appears and works
+- [ ] Wake on key (built 2026-12-12, no CEC hardware to test on): turn the TV off (**Turn TV off**, or the TV's own remote and then wait 10 minutes), press a key: the TV switches on and shows CouchTube's input. If it switches on but stays on another input, the Active Source step failed (see the backend log)
 - [ ] Phone remote: pair a real phone, then pause, seek, volume, next, queue, pasted link; **Forget phones** locks it out
 
 ## For You (implemented 2026-11-01, see [`docs/for-you.md`](docs/for-you.md), not tried on screen)

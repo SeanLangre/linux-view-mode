@@ -272,7 +272,19 @@ export const exitToDesktop = () => playback<{ status: string }>('system/exit', {
 
 export const youtubeTv = () => playback<{ status: string }>('system/youtube-tv', {})
 export const tvPowerAvailable = () => playback<{ available: boolean }>('system/tv')
-export const tvPower = (on: boolean) => playback<{ status: string }>('system/tv', { on })
+export const tvPower = (on: boolean) => {
+  // After "Turn TV off", the very next key should wake it again.
+  if (!on) lastActivity = 0
+  return playback<{ status: string }>('system/tv', { on })
+}
+
+/** At most once a minute, tell the backend a key was pressed; it wakes the TV over HDMI-CEC if the keyboard had been idle. */
+let lastActivity = 0
+export function keyActivity(now = Date.now()) {
+  if (now - lastActivity < 60_000) return
+  lastActivity = now
+  void fetch('/api/system/wake', { method: 'POST' }).catch(() => {})
+}
 
 export type RemoteInfo = {
   enabled: boolean; devices: number

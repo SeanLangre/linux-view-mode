@@ -49,6 +49,7 @@ pub fn router(state: AppState) -> Router {
         .route("/system/exit", post(exit_to_desktop))
         .route("/system/youtube-tv", post(youtube_tv))
         .route("/system/tv", get(tv_power_available).post(tv_power))
+        .route("/system/wake", post(wake_tv))
         .route("/pairing", get(pairing).post(start_pairing).delete(cancel_pairing))
         .route("/pairing/confirm", post(confirm_pairing))
         .route("/pairing/reject", post(reject_pairing))
@@ -980,8 +981,17 @@ struct TvPower {
     on: bool,
 }
 
+/// Someone pressed a key: wakes the TV over HDMI-CEC if the keyboard had been idle. `{woke}`.
+async fn wake_tv() -> Json<serde_json::Value> {
+    Json(json!({"woke": crate::cec::activity().await}))
+}
+
 /// Switch the TV on or into standby over HDMI-CEC.
 async fn tv_power(Json(body): Json<TvPower>) -> Result<Json<serde_json::Value>, ApiError> {
+    if !body.on {
+        // The next key, however soon, should bring the TV back.
+        crate::cec::forget_activity();
+    }
     crate::cec::power(body.on).await.map_err(|err| {
         tracing::warn!("HDMI-CEC failed: {err:#}");
         ApiError::new(StatusCode::BAD_GATEWAY, "the TV did not respond over HDMI-CEC")

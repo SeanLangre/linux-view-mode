@@ -160,6 +160,14 @@ function toggleCaptions() {
   } catch { show('No subtitles') }
 }
 
+// A key wakes the TV if the keyboard had been idle (the backend decides; see src/cec.rs).
+let lastActivity = 0
+document.addEventListener('keydown', () => {
+  if (Date.now() - lastActivity < 60000) return
+  lastActivity = Date.now()
+  fetch('/api/system/wake', { method: 'POST' }).catch(() => {})
+}, true)
+
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.altKey || event.metaKey) return
   const key = event.key

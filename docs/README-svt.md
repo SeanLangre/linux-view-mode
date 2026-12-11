@@ -12,7 +12,7 @@ Choose **SVT Play** on the first screen. There are no SVT profiles: it opens str
 - A series opens its page: description, then one row per season (and SVT's extras).
 - **Enter** on a video plays it in the CouchTube window, from where you stopped. **R** plays it from the start. **U** refreshes.
 
-In the player: **Space** pause, **← →** ±10 s, **↑ ↓** ±60 s, **9**/**0** volume, **M** mute, **C** subtitles (Swedish, off by default), **I** title and timeline, **Esc**/**Q** stop. Live channels cannot seek; pausing one and pressing Space again continues from now.
+In the player: **Space** pause, **← →** ±10 s, **↑ ↓** ±60 s, **9**/**0** volume, **M** mute, **C** subtitles (Swedish; on live channels too, when SVT sends them; the choice is remembered for the next programme or channel), **I** title and timeline, **Esc**/**Q** stop. Live channels cannot seek; pausing one and pressing Space again continues from now.
 
 ## How it works
 
