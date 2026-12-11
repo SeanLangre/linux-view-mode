@@ -36,6 +36,19 @@ const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_PAIR_PORT: u16 = 7879;
 const DEFAULT_REMOTE_PORT: u16 = 7880;
 
+/// The pages (`index.html`, the player pages) must never come from the browser's cache, or an
+/// updated CouchTube keeps showing the old screens. Only Vite's content-hashed files in `/assets/`
+/// may be kept, since a new build gives them new names. API answers set their own headers.
+async fn frontend_caching(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    if !path.starts_with("/api/") && !response.headers().contains_key(axum::http::header::CACHE_CONTROL) {
+        let value = if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+        response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static(value));
+    }
+    response
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -156,6 +169,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .nest("/api", api::router(state))
         .fallback_service(frontend)
+        .layer(axum::middleware::from_fn(frontend_caching))
         .layer(axum::middleware::from_fn_with_state(port, api::require_local_host))
         .layer(TraceLayer::new_for_http());
 
