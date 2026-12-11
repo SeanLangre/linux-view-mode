@@ -40,9 +40,11 @@ cargo run
 firefox --kiosk http://127.0.0.1:7878
 ```
 
-CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music** or **SVT Play** (the one used last is highlighted). Each mode has its own **Who’s …?** screen and its own profiles, separate from the others. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
+CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music** or **SVT Play** (the one used last is highlighted). YouTube, Twitch and Music each have their own **Who’s …?** screen and their own profiles, separate from the others; SVT Play has no profiles and opens straight on its Home. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
 
 Firefox in kiosk mode has no window controls: close it with **Alt+F4**.
+
+The pages are sent with `Cache-Control: no-cache` (only the hash-named files in `assets/` are cached), so a new build shows up on the next load. Builds before this change (0.1.1 and earlier) let Firefox keep the old page: if the screens look out of date after an update while the version label is new, press **Ctrl+Shift+R** once.
 
 ### Frontend development (live reload)
 
@@ -124,8 +126,8 @@ lua tests/sponsorblock_test.lua     # needs Lua; tests SponsorBlock without netw
 ## Project layout
 
 ```
-src/            Rust backend (main.rs, api.rs, ytdlp.rs, player.rs, playback.rs, profiles.rs, pairing.rs, remote.rs, cec.rs, feeds.rs, db.rs, discover.rs for For You, twitch.rs, gql.rs and helix.rs for Twitch mode, music*.rs and lyrics.rs for Music mode)
-frontend/       React app (App.tsx, ModeGate.tsx, ProfileGate.tsx, TwitchGate.tsx, TwitchHome.tsx, MusicGate.tsx, MusicHome.tsx, nav.ts, api.ts, styles.css); public/watch.html and twitch.html are the player pages
+src/            Rust backend (main.rs, api.rs, ytdlp.rs, player.rs, playback.rs, profiles.rs, pairing.rs, remote.rs, cec.rs, feeds.rs, db.rs, discover.rs for For You, twitch.rs, gql.rs and helix.rs for Twitch mode, music*.rs and lyrics.rs for Music mode, svt.rs for SVT Play mode)
+frontend/       React app (App.tsx, ModeGate.tsx, ProfileGate.tsx, TwitchGate.tsx, TwitchHome.tsx, MusicGate.tsx, MusicHome.tsx, SvtHome.tsx, nav.ts, api.ts, styles.css); public/watch.html and twitch.html are the player pages, and svt.html with src/svtPlayer.ts is SVT Play's (built by Vite, as it bundles hls.js)
 config/mpv/     Legacy mpv settings, keys, SponsorBlock script
 config/firefox/ Account preferences and extension policy
 docs/            Design notes, server setup, roadmap
