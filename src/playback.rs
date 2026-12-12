@@ -21,6 +21,23 @@ pub struct Playback {
     twitch: Arc<Mutex<Option<TwitchSession>>>,
     /// The SVT Play video being watched, if any: its position is kept for the whole box.
     svt: Arc<Mutex<Option<SvtSession>>>,
+    /// The local file being watched (Movies mode), and the episodes that follow it.
+    movie: Arc<Mutex<Option<MovieSession>>>,
+}
+/// A local file to play (Movies mode).
+#[derive(Clone, Debug)]
+pub struct MovieStart {
+    pub item: String,
+    pub path: std::path::PathBuf,
+    pub title: String,
+}
+struct MovieSession {
+    token: u64,
+    item: String,
+    last_saved: Instant,
+    subtitles: Option<String>,
+    /// The rest of the series, played in turn when an episode ends (or on `n`).
+    upcoming: Vec<MovieStart>,
 }
 struct SvtSession {
     token: u64,
@@ -51,6 +68,7 @@ impl Playback {
             session: Default::default(),
             twitch: Default::default(),
             svt: Default::default(),
+            movie: Default::default(),
         }
     }
     // Callers hold AppState.transition for every mutation/tick.
@@ -119,6 +137,29 @@ impl Playback {
         *self.svt.lock().await = Some(SvtSession { token, video: video.to_owned(), last_saved: Instant::now() });
         Ok(())
     }
+    /// Play a local file from its saved position unless `start` says otherwise; `upcoming` plays
+    /// next, one after the other, when it finishes.
+    pub async fn play_movie(&self, file: MovieStart, start: Option<f64>, subtitles: Option<String>, upcoming: Vec<MovieStart>) -> Result<()> {
+        self.stop().await?;
+        let start = match start {
+            Some(start) => Some(start),
+            None => self.db.movie_resume(&file.item).await?,
+        };
+        let token = self.player.play_file(&file.item, &file.path, start, &file.title, subtitles.as_deref()).await?;
+        self.db.movie_begin(&file.item).await?;
+        *self.movie.lock().await = Some(MovieSession { token, item: file.item, last_saved: Instant::now(), subtitles, upcoming });
+        Ok(())
+    }
+    /// The phone's or the keyboard's "next" while a series plays: the following episode.
+    pub async fn next_movie(&self) -> Result<bool> {
+        let (subtitles, mut upcoming) = match self.movie.lock().await.as_ref() {
+            Some(session) if !session.upcoming.is_empty() => (session.subtitles.clone(), session.upcoming.clone()),
+            _ => return Ok(false),
+        };
+        let file = upcoming.remove(0);
+        self.play_movie(file, None, subtitles, upcoming).await?;
+        Ok(true)
+    }
     /// Watch an SVT live channel: nothing to resume, so no session is kept.
     pub async fn play_svt_channel(&self, channel: &str) -> Result<()> {
         self.stop().await?;
@@ -130,16 +171,19 @@ impl Playback {
         self.save(&status, true, false).await?;
         self.save_twitch(&status, true, false).await?;
         self.save_svt(&status, true, false).await?;
+        self.save_movie(&status, true, false).await?;
         self.player.stop().await?;
         for ended in self.player.take_ended().await? {
             self.save(&ended.status, true, ended.reason == EndReason::Finished)
                 .await?;
             self.save_twitch(&ended.status, true, ended.reason == EndReason::Finished).await?;
             self.save_svt(&ended.status, true, ended.reason == EndReason::Finished).await?;
+            self.save_movie(&ended.status, true, ended.reason == EndReason::Finished).await?;
         }
         *self.session.lock().await = None;
         *self.twitch.lock().await = None;
         *self.svt.lock().await = None;
+        *self.movie.lock().await = None;
         Ok(())
     }
     pub async fn next(&self, account: Account) -> Result<bool> {
@@ -156,11 +200,26 @@ impl Playback {
         self.save(&status, false, false).await?;
         self.save_twitch(&status, false, false).await?;
         self.save_svt(&status, false, false).await?;
+        self.save_movie(&status, false, false).await?;
         for ended in self.player.take_ended().await? {
             self.save(&ended.status, true, ended.reason == EndReason::Finished)
                 .await?;
             self.save_twitch(&ended.status, true, ended.reason == EndReason::Finished).await?;
             self.save_svt(&ended.status, true, ended.reason == EndReason::Finished).await?;
+            self.save_movie(&ended.status, true, ended.reason == EndReason::Finished).await?;
+            // An episode that ended (or `n`) starts the next one in the series.
+            let movie = {
+                let mut session = self.movie.lock().await;
+                if session.as_ref().is_some_and(|s| Some(s.token) == ended.status.session) { session.take() } else { None }
+            };
+            if matches!(ended.reason, EndReason::Finished | EndReason::Next)
+                && let Some(mut movie) = movie
+                && !movie.upcoming.is_empty()
+            {
+                let file = movie.upcoming.remove(0);
+                self.play_movie(file, None, movie.subtitles, movie.upcoming).await?;
+                continue;
+            }
             let account = {
                 let mut session = self.session.lock().await;
                 if session
@@ -189,6 +248,21 @@ impl Playback {
         let Some(position) = status.position else { return Ok(()) };
         if force || session.last_saved.elapsed() >= Duration::from_secs(5) {
             self.db.twitch_save_progress(&session.profile, &session.video, position, status.duration, completed).await?;
+            session.last_saved = Instant::now();
+        }
+        Ok(())
+    }
+    /// Keeps a local file's position: every 5 s while it plays, and when it ends.
+    async fn save_movie(&self, status: &Status, force: bool, completed: bool) -> Result<()> {
+        let mut session = self.movie.lock().await;
+        let Some(session) = session.as_mut().filter(|s| Some(s.token) == status.session) else {
+            return Ok(());
+        };
+        let Some(position) = status.position else { return Ok(()) };
+        if force || session.last_saved.elapsed() >= Duration::from_secs(5) {
+            // Stopping in the last minutes (the credits) counts as finished.
+            let completed = completed || status.duration.is_some_and(|d| d > 600.0 && position >= d * 0.95);
+            self.db.movie_save_progress(&session.item, position, status.duration, completed).await?;
             session.last_saved = Instant::now();
         }
         Ok(())

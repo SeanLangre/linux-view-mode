@@ -163,7 +163,7 @@ export async function removeProfile(id: string) {
   if (!response.ok) throw new Error(body?.error ?? `request failed (${response.status})`)
 }
 
-export type Mode = 'youtube' | 'twitch' | 'music' | 'svt'
+export type Mode = 'youtube' | 'twitch' | 'music' | 'svt' | 'movies'
 export const getMode = () => playback<{ mode: Mode | null }>('mode').then((r) => r.mode)
 export const setMode = (mode: Mode) =>
   fetch('/api/mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) })
@@ -412,3 +412,60 @@ export const svtSearch = (q: string, refresh = false) => playback<SvtScreen>(`sv
 /** Plays a video in the CouchTube window from its saved position (or `start`); the page comes from `playerStatus()`. */
 export const svtPlay = (card: SvtCard, start?: number) =>
   playback<{ status: string }>('svt/play', card.kind === 'channel' ? { channel: card.id } : { video: card.id, start, title: card.title, art: card.art })
+
+/** Movies: one card (see `src/movies.rs`). `movie` and `episode` play; `series` opens its page. */
+export type MovieCard = {
+  kind: 'movie' | 'episode' | 'series'
+  id: string
+  title: string
+  meta: string
+  overview: string
+  /** Poster-shaped (2:3) rather than wide. */
+  poster: boolean
+  resume: number | null
+  completed: boolean
+  length: string | null
+}
+export type MovieSection = { id: string; title: string; cards: MovieCard[] }
+/** `busy`: the folders are being scanned or titles looked up, so ask again shortly. `folders`: how many are set. */
+export type MovieScreen = { title: string; description: string; sections: MovieSection[]; busy: boolean; folders: number }
+export type MovieSettings = {
+  folders: { path: string; exists: boolean }[]
+  /** Where the TMDB key comes from: the environment, saved here, or none. */
+  tmdb: 'env' | 'saved' | 'none'
+  tmdb_error: string | null
+  language: string
+  /** `off`, a language code, or null for each file's default. */
+  subtitles: string | null
+  films: number
+  series: number
+  episodes: number
+  busy: boolean
+}
+export type MovieFolders = { path: string | null; parent: string | null; folders: { name: string; path: string }[] }
+async function movies<T>(method: string, path: string, body?: object): Promise<T> {
+  const res = await fetch(`/api/movies/${path}`, {
+    method, cache: 'no-store',
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(data?.error ?? `request failed (${res.status})`)
+  return data as T
+}
+export const moviesHome = () => movies<MovieScreen>('GET', 'home')
+export const moviesFilms = () => movies<MovieScreen>('GET', 'films')
+export const moviesSeriesList = () => movies<MovieScreen>('GET', 'series')
+export const moviesSeries = (id: string) => movies<MovieScreen>('GET', `series/${encodeURIComponent(id)}`)
+export const moviesSearch = (q: string) => movies<MovieScreen>('GET', `search?${new URLSearchParams({ q })}`)
+export const movieArt = (id: string) => `/api/movies/art/${encodeURIComponent(id)}`
+/** Plays a film or episode in mpv from its saved position (or `start`). */
+export const moviesPlay = (id: string, start?: number) => movies<{ status: string }>('POST', 'play', { id, start })
+/** A key pressed in the CouchTube window while mpv plays. */
+export const moviesCommand = (cmd: string, value?: number) => movies<{ ok?: boolean; next?: boolean }>('POST', 'command', { cmd, value })
+export const moviesWatched = (id: string, watched: boolean) => movies<{ watched: boolean }>('POST', 'watched', { id, watched })
+export const moviesSettings = () => movies<MovieSettings>('GET', 'settings')
+export const setMoviesSettings = (settings: { tmdb_key?: string; subtitles?: string }) => movies<MovieSettings>('PUT', 'settings', settings)
+export const addMoviesFolder = (path: string) => movies<MovieSettings>('POST', 'folders', { path })
+export const removeMoviesFolder = (path: string) => movies<MovieSettings>('DELETE', 'folders', { path })
+export const browseFolders = (path: string | null) => movies<MovieFolders>('GET', `browse${path ? `?${new URLSearchParams({ path })}` : ''}`)
+export const moviesRescan = (details = false) => movies<{ status: string }>('POST', 'rescan', { details })

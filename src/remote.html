@@ -46,14 +46,14 @@
     <button data-cmd="volume" data-value="-5">🔉 −</button>
     <button data-cmd="mute">🔇 Mute</button>
     <button data-cmd="volume" data-value="5">🔊 +</button>
-    <button data-cmd="subtitles" data-for="youtube">CC</button>
+    <button data-cmd="subtitles" data-for="youtube movies">CC</button>
     <button data-cmd="chat" data-for="twitch">💬 Chat</button>
     <button data-cmd="prev" data-for="music">⏮ Back</button>
     <button data-cmd="shuffle" data-for="music" id="shuffle">⇄ Shuffle</button>
     <button data-cmd="repeat" data-for="music" id="repeat">↻ Repeat</button>
     <button data-cmd="stop" class="wide">⏹ Stop</button>
   </div>
-  <form id="add">
+  <form id="add" data-for="youtube twitch music">
     <input id="link" type="text" inputmode="url" placeholder="Paste a YouTube link" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="grid">
       <button type="submit" data-cmd="play" class="wide">Play now</button>

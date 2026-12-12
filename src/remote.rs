@@ -278,6 +278,10 @@ async fn state(State(lan): State<Lan>, headers: HeaderMap) -> Response {
         Err(_) => return failure(StatusCode::INTERNAL_SERVER_ERROR, "could not read playback"),
     };
     let twitch = db.mode().await.ok().flatten().as_deref() == Some("twitch");
+    if db.mode().await.ok().flatten().as_deref() == Some("movies") {
+        // Movies has no profiles, no queue and no links to play: only the playback controls.
+        return Json(json!({ "status": status, "mode": "movies", "profile": "Movies", "queue": [] })).into_response();
+    }
     let (profile, queue) = {
         let _transition = lan.app.transition.lock().await;
         if twitch {
@@ -474,6 +478,18 @@ async fn command(State(lan): State<Lan>, headers: HeaderMap, Json(body): Json<Co
                 tracing::error!("remote command {} failed: {err:#}", body.cmd);
                 failure(StatusCode::BAD_GATEWAY, "the TV could not do that")
             }
+        };
+    }
+    // Movies: the playback controls above work, and "next" plays the following episode.
+    if db.mode().await.ok().flatten().as_deref() == Some("movies") {
+        let result = match body.cmd.as_str() {
+            "stop" => lan.app.playback.stop().await,
+            "next" => lan.app.playback.next_movie().await.map(|_| ()),
+            _ => return failure(StatusCode::BAD_REQUEST, "Movies cannot do that from the phone"),
+        };
+        return match result {
+            Ok(()) => Json(json!({"ok": true})).into_response(),
+            Err(_) => failure(StatusCode::BAD_GATEWAY, "the TV could not do that"),
         };
     }
     // SVT Play: the playback controls above work; links and the queue do not (yet).

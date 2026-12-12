@@ -106,6 +106,16 @@ impl Database {
                 position REAL NOT NULL DEFAULT 0, duration REAL, completed INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL DEFAULT (unixepoch())
             );
+            CREATE TABLE IF NOT EXISTS movie_folders (
+                path TEXT PRIMARY KEY, added_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+            CREATE TABLE IF NOT EXISTS movie_progress (
+                item_id TEXT PRIMARY KEY, position REAL NOT NULL DEFAULT 0, duration REAL,
+                completed INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+            CREATE TABLE IF NOT EXISTS movie_meta (
+                key TEXT PRIMARY KEY, json TEXT, fetched_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
             CREATE TABLE IF NOT EXISTS music_profiles (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL,
                 created_at INTEGER NOT NULL DEFAULT (unixepoch())

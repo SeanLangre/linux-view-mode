@@ -25,6 +25,7 @@ pub struct AppState {
     pub remote: crate::remote::Remote,
     pub twitch: crate::twitch::Source,
     pub svt: crate::svt::Svt,
+    pub movies: crate::movies::Movies,
     pub twitch_adblock: Arc<crate::twitch_adblock::Adblock>,
     pub music: crate::music::Music,
     pub thumbs: crate::thumbs::Thumbs,
@@ -80,6 +81,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::twitch_adblock::routes())
         .merge(crate::music::routes())
         .merge(crate::svt::routes())
+        .merge(crate::movies::routes())
         // Without this, unknown /api paths would fall through to the frontend's index.html.
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such endpoint") })
         .with_state(state)

@@ -6,6 +6,10 @@ mod feeds;
 mod gql;
 mod helix;
 mod lyrics;
+mod movies;
+mod movies_db;
+mod movies_library;
+mod movies_tmdb;
 mod music;
 mod music_cache;
 mod music_db;
@@ -134,6 +138,7 @@ async fn main() -> Result<()> {
     };
     let remote = remote::Remote::new(profiles.db.clone(), remote_port);
     let music = music::Music::new(profiles.db.clone(), &music_dir).await?;
+    let movies = movies::Movies::new(profiles.db.clone(), &music_dir).await?;
     let state = api::AppState {
         music: music.clone(),
         remote: remote.clone(),
@@ -144,6 +149,7 @@ async fn main() -> Result<()> {
         transition: Default::default(),
         twitch: twitch::Source::from_env(),
         svt: svt::Svt::from_env(),
+        movies,
         twitch_adblock,
     };
     remote.resume(state.clone()).await;

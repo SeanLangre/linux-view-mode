@@ -1,6 +1,6 @@
 # CouchTube
 
-A fullscreen, keyboard-only app for a TV. It runs on an Arch Linux box connected to the TV over HDMI and is used from the couch with a wireless keyboard: browse with the arrow keys, press Enter, and it plays fullscreen with no ads. It has four modes, chosen on the first screen:
+A fullscreen, keyboard-only app for a TV. It runs on an Arch Linux box connected to the TV over HDMI and is used from the couch with a wireless keyboard: browse with the arrow keys, press Enter, and it plays fullscreen with no ads. It has five modes, chosen on the first screen:
 
 | Mode | What it is | Documentation |
 |---|---|---|
@@ -8,8 +8,9 @@ A fullscreen, keyboard-only app for a TV. It runs on an Arch Linux box connected
 | **Twitch** | Live streams, categories, channels, past broadcasts and clips, Following, chat | [`docs/README-twitch.md`](docs/README-twitch.md) (in progress) |
 | **Music** | Search songs, playlists, favorites, queue and lyrics; songs are downloaded and played from their files | [`docs/README-music.md`](docs/README-music.md) |
 | **SVT Play** | Swedish public TV: SVT's rows, categories, search, series by season, the live channels, resume (no profiles) | [`docs/README-svt.md`](docs/README-svt.md) (step 1) |
+| **Movies** | Films and series from folders on the box (or mounted shares), played with mpv: resume, next episode, optional TMDB posters and details (no profiles) | [`docs/README-movies.md`](docs/README-movies.md) (step 1) |
 
-- **Backend:** Rust + Axum on `127.0.0.1:7878`. Runs `yt-dlp` for search, channel pages and music downloads, tracks playback, and plays video in the Firefox window (YouTube's and Twitch's embedded players), with an audio-only `mpv` for music (and `mpv` as the legacy video fallback).
+- **Backend:** Rust + Axum on `127.0.0.1:7878`. Runs `yt-dlp` for search, channel pages and music downloads, tracks playback, and plays video in the Firefox window (YouTube's and Twitch's embedded players), with an audio-only `mpv` for music, `mpv` for local films in Movies mode (and `mpv` as the legacy video fallback).
 - **Frontend:** React + TypeScript + Vite, shown in Firefox kiosk mode.
 
 Design notes live in [`docs/`](docs/): [`design.md`](docs/design.md) (decisions, architecture, security rules), [`accounts.md`](docs/accounts.md) (profiles, sign-in, feeds), [`phone-signin-encryption.md`](docs/phone-signin-encryption.md), [`for-you.md`](docs/for-you.md), [`server.md`](docs/server.md) (TV server setup and checks), [`roadmap.md`](docs/roadmap.md) and [`legacy-mpv.md`](docs/legacy-mpv.md) (mpv, no longer the main player). The working checklist is [`TODO.md`](TODO.md).
@@ -19,11 +20,12 @@ Design notes live in [`docs/`](docs/): [`design.md`](docs/design.md) (decisions,
 Arch Linux:
 
 ```bash
-sudo pacman -S --needed rust nodejs npm yt-dlp firefox curl xdotool mpv deno
+sudo pacman -S --needed rust nodejs npm yt-dlp firefox curl xdotool mpv deno ffmpeg
 ```
 
 - `yt-dlp` (with `deno`, which lets it read YouTube's pages) does YouTube search and Music downloads; keep it up to date.
-- `mpv` plays **Music** and is also the legacy fallback player for YouTube.
+- `mpv` plays **Music** and **Movies**, and is also the legacy fallback player for YouTube.
+- `ffmpeg` grabs a picture from a film or episode that has no poster (Movies).
 - `xdotool` is only needed for typing from a phone during sign-in (see the [YouTube](docs/README-youtube.md) and [Twitch](docs/README-twitch.md) docs).
 - `curl` is used for Twitch, thumbnails and lyrics.
 
@@ -40,7 +42,7 @@ cargo run
 firefox --kiosk http://127.0.0.1:7878
 ```
 
-CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music** or **SVT Play** (the one used last is highlighted). YouTube, Twitch and Music each have their own **Who’s …?** screen and their own profiles, separate from the others; SVT Play has no profiles and opens straight on its Home. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
+CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music**, **SVT Play** or **Movies** (the one used last is highlighted). YouTube, Twitch and Music each have their own **Who’s …?** screen and their own profiles, separate from the others; SVT Play and Movies have no profiles and open straight on their Home. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
 
 Firefox in kiosk mode has no window controls: close it with **Alt+F4**.
 
@@ -70,6 +72,8 @@ and open `http://127.0.0.1:5173`. Vite forwards `/api` calls to the backend (wit
 | `COUCHTUBE_PLAYER` | `browser` | Legacy: `mpv` plays every video in mpv; otherwise videos play in the CouchTube window |
 | `COUCHTUBE_MUSIC_AO` | mpv's own choice | Music mode: mpv audio output driver; `null` plays silently (for tests) |
 | `COUCHTUBE_MPV_CONFIG` | `config/mpv` | Legacy: mpv config directory, including scripts (relative to the backend working directory) |
+| `COUCHTUBE_TMDB_KEY` | unset | Optional, Movies mode: a TMDB API key or read access token for posters and details (it can also be typed on the Movies settings screen); see [`docs/README-movies.md`](docs/README-movies.md) |
+| `COUCHTUBE_TMDB_LANGUAGE` | `en-US` | Movies mode: language of TMDB's titles and descriptions, e.g. `sv-SE` |
 | `COUCHTUBE_DATA_DIR` | `$XDG_DATA_HOME/couchtube` or `~/.local/share/couchtube` | Private SQLite database and account Firefox profiles |
 | `RUST_LOG` | `couchtube=info` | Log level, e.g. `couchtube=debug,tower_http=debug` |
 
@@ -81,7 +85,7 @@ and open `http://127.0.0.1:5173`. Vite forwards `/api` calls to the backend (wit
 
 ## API
 
-These endpoints are shared by all modes. Each mode's own endpoints are listed in its documentation: [YouTube](docs/README-youtube.md#api), [Twitch](docs/README-twitch.md#api) and [Music](docs/README-music.md#http-api) (`/api/music/…`).
+These endpoints are shared by all modes. Each mode's own endpoints are listed in its documentation: [YouTube](docs/README-youtube.md#api), [Twitch](docs/README-twitch.md#api) and [Music](docs/README-music.md#http-api) (`/api/music/…`), [SVT Play](docs/README-svt.md#api) and [Movies](docs/README-movies.md#api).
 
 | Method | Path | Returns |
 |---|---|---|
@@ -92,7 +96,7 @@ These endpoints are shared by all modes. Each mode's own endpoints are listed in
 | GET/PUT | `/api/remote` | Phone remote state `{enabled, devices, url, svg, code, confirmed}`; PUT `{enabled}` opens or closes its LAN port |
 | POST | `/api/remote/pair`, `/confirm`, `/reject` | Start a pairing link (10 minutes, one use), accept the phone's code `{code}`, or refuse it |
 | DELETE | `/api/remote/devices` | Forget every paired phone |
-| GET/PUT | `/api/mode` | GET `{mode}` (`youtube`, `twitch`, `music` or `null` before the first choice); PUT `{mode}` saves the choice and stops playback |
+| GET/PUT | `/api/mode` | GET `{mode}` (`youtube`, `twitch`, `music`, `svt`, `movies` or `null` before the first choice); PUT `{mode}` saves the choice and stops playback |
 | GET | `/api/health` | `{"status":"ok"}` |
 | GET | `/api/version` | `{version, commit}`: the package version and the git commit the build came from (`-dirty` if tracked files were modified, `unknown` outside a git checkout); shown bottom-right on the service and profile screens |
 | GET | `/api/thumb/<id>` | A YouTube thumbnail (11-character video id), saved in `<data>/thumbs/` on first request; only `i.ytimg.com` is contacted |
@@ -126,8 +130,8 @@ lua tests/sponsorblock_test.lua     # needs Lua; tests SponsorBlock without netw
 ## Project layout
 
 ```
-src/            Rust backend (main.rs, api.rs, ytdlp.rs, player.rs, playback.rs, profiles.rs, pairing.rs, remote.rs, cec.rs, feeds.rs, db.rs, discover.rs for For You, twitch.rs, gql.rs and helix.rs for Twitch mode, music*.rs and lyrics.rs for Music mode, svt.rs for SVT Play mode)
-frontend/       React app (App.tsx, ModeGate.tsx, ProfileGate.tsx, TwitchGate.tsx, TwitchHome.tsx, MusicGate.tsx, MusicHome.tsx, SvtHome.tsx, nav.ts, api.ts, styles.css); public/watch.html and twitch.html are the player pages, and svt.html with src/svtPlayer.ts is SVT Play's (built by Vite, as it bundles hls.js)
+src/            Rust backend (main.rs, api.rs, ytdlp.rs, player.rs, playback.rs, profiles.rs, pairing.rs, remote.rs, cec.rs, feeds.rs, db.rs, discover.rs for For You, twitch.rs, gql.rs and helix.rs for Twitch mode, music*.rs and lyrics.rs for Music mode, svt.rs for SVT Play mode, movies*.rs for Movies mode)
+frontend/       React app (App.tsx, ModeGate.tsx, ProfileGate.tsx, TwitchGate.tsx, TwitchHome.tsx, MusicGate.tsx, MusicHome.tsx, SvtHome.tsx, MoviesHome.tsx, nav.ts, api.ts, styles.css); public/watch.html and twitch.html are the player pages, and svt.html with src/svtPlayer.ts is SVT Play's (built by Vite, as it bundles hls.js)
 config/mpv/     Legacy mpv settings, keys, SponsorBlock script
 config/firefox/ Account preferences and extension policy
 docs/            Design notes, server setup, roadmap

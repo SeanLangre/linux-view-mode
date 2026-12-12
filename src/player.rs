@@ -55,6 +55,8 @@ struct Launch {
     subtitles: Option<String>,
     /// Twitch or SVT Play: always their own browser page, and no mpv to fall back to.
     embedded: bool,
+    /// Movies mode: a local file, always played by mpv, with the title to show.
+    file: Option<(PathBuf, String)>,
 }
 /// How the Firefox page says playback ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -221,6 +223,7 @@ impl Player {
             firefox: firefox.map(Path::to_path_buf),
             subtitles: subtitles.map(str::to_owned),
             embedded: false,
+            file: None,
         };
         let sequence = inner.sequence + 1;
         let running = if inner.web {
@@ -270,11 +273,38 @@ impl Player {
         }
         self.start_embedded(format!("svt:live:{channel}"), |sequence| format!("/svt.html?c={channel}&s={sequence}")).await
     }
+    /// Plays a local file (Movies mode) in mpv, whatever `COUCHTUBE_PLAYER` says: the browser
+    /// cannot decode most of what is on disk (HEVC, DTS, AC-3). Its id is `movies:<item id>`.
+    /// `subtitles` is `off`, a language code, or `None` for the file's own default.
+    pub async fn play_file(&self, item: &str, path: &Path, start: Option<f64>, title: &str, subtitles: Option<&str>) -> Result<u64> {
+        if !crate::movies_library::is_id(item) || !path.is_absolute() || start.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            bail!("invalid file or start position");
+        }
+        if subtitles.is_some_and(|language| language != "off" && !crate::profiles::valid_language(language)) {
+            bail!("invalid subtitle language");
+        }
+        let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
+        let mut inner = self.0.lock().await;
+        inner.stop().await?;
+        inner.error = None;
+        let launch = Launch {
+            start: start.filter(|s| *s >= 1.0),
+            firefox: None,
+            subtitles: subtitles.map(str::to_owned),
+            embedded: false,
+            file: Some((path.to_path_buf(), title)),
+        };
+        let sequence = inner.sequence + 1;
+        let running = inner.launch_mpv(&format!("movies:{item}"), sequence, &launch)?;
+        inner.sequence = sequence;
+        inner.running = Some(running);
+        Ok(sequence)
+    }
     async fn start_embedded(&self, id: String, page: impl FnOnce(u64) -> String) -> Result<u64> {
         let mut inner = self.0.lock().await;
         inner.stop().await?;
         inner.error = None;
-        let launch = Launch { start: None, firefox: None, subtitles: None, embedded: true };
+        let launch = Launch { start: None, firefox: None, subtitles: None, embedded: true, file: None };
         let sequence = inner.sequence + 1;
         let running = inner.launch_embedded_page(id, page(sequence), sequence, &launch);
         inner.sequence = sequence;
@@ -382,6 +412,49 @@ impl Inner {
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
+        if let Some((file, title)) = &launch.file {
+            // A local file: no yt-dlp; subtitles next to it (`Movie.sv.srt`) are picked up too.
+            command.arg("--ytdl=no").arg("--sub-auto=fuzzy").arg(format!("--force-media-title={title}"));
+            match launch.subtitles.as_deref() {
+                Some("off") => {
+                    command.arg("--sid=no");
+                }
+                Some(language) => {
+                    command.arg(format!("--slang={language}")).arg("--sid=auto");
+                }
+                None => {}
+            }
+            if let Some(start) = launch.start {
+                command.arg(format!("--start={start}"));
+            }
+            command.arg("--").arg(file);
+        } else {
+            Self::youtube_arguments(&mut command, id, launch);
+        }
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                let _ = std::fs::remove_dir(directory);
+                return Err(err).context("could not start mpv (is it installed?)");
+            }
+        };
+        let details = Arc::new(StdMutex::new(Details::default()));
+        let observer = tokio::spawn(observe(socket, details.clone()));
+        Ok(Running {
+            child: Some(child),
+            directory,
+            id: id.into(),
+            sequence,
+            details,
+            observer,
+            web: false,
+            page: None,
+            started: Instant::now(),
+            launch: launch.clone(),
+        })
+    }
+
+    fn youtube_arguments(command: &mut Command, id: &str, launch: &Launch) {
         command.arg("--ytdl-raw-options=ignore-config=");
         if let Some(folder) = &launch.firefox {
             command.arg(format!(
@@ -406,31 +479,7 @@ impl Inner {
         if let Some(start) = launch.start {
             command.arg(format!("--start={start}"));
         }
-        let child = match command
-            .arg("--")
-            .arg(format!("https://www.youtube.com/watch?v={id}"))
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(err) => {
-                let _ = std::fs::remove_dir(directory);
-                return Err(err).context("could not start mpv (is it installed?)");
-            }
-        };
-        let details = Arc::new(StdMutex::new(Details::default()));
-        let observer = tokio::spawn(observe(socket, details.clone()));
-        Ok(Running {
-            child: Some(child),
-            directory,
-            id: id.into(),
-            sequence,
-            details,
-            observer,
-            web: false,
-            page: None,
-            started: Instant::now(),
-            launch: launch.clone(),
-        })
+        command.arg("--").arg(format!("https://www.youtube.com/watch?v={id}"));
     }
 
     /// Starts a browser session: the CouchTube window opens the player page named in the status.
@@ -882,6 +931,40 @@ mod tests {
         for bad in ["", "a b", "a/b", "a&b=c", &"a".repeat(101)] {
             assert!(player.play_twitch_clip(bad).await.is_err(), "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn local_files_play_in_mpv_even_with_the_browser_player() {
+        let directory = std::env::temp_dir().join(format!("ct-file-test-{}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let log = directory.join("args");
+        let player = Player::new("config/mpv".into()).unwrap();
+        player.use_browser().await;
+        player.0.lock().await.executable =
+            fake(&directory, "fake-mpv", &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexec sleep 60\n", log.display()));
+        let file = directory.join("-Alien (1979).mkv");
+        let session = player.play_file("0123456789abcdef", &file, Some(125.0), "Alien\n", Some("sv")).await.unwrap();
+        let status = player.status().await.unwrap();
+        assert_eq!((status.id.as_deref(), status.session, status.page), (Some("movies:0123456789abcdef"), Some(session), None));
+        let args = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(&log) && text.contains(".mkv") { break text; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        for wanted in ["--ytdl=no", "--force-media-title=Alien", "--slang=sv", "--start=125"] {
+            assert!(args.contains(&wanted), "{wanted} in {args:?}");
+        }
+        // The path comes after `--`, so a name starting with `-` is never an option.
+        assert_eq!(&args[args.len() - 2..], ["--", file.to_str().unwrap()]);
+        player.stop().await.unwrap();
+        assert!(player.play_file("not-an-id", &file, None, "x", None).await.is_err());
+        assert!(player.play_file("0123456789abcdef", Path::new("relative.mkv"), None, "x", None).await.is_err());
+        assert!(player.play_file("0123456789abcdef", &file, None, "x", Some("sv;x")).await.is_err());
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[tokio::test]

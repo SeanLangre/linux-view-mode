@@ -1,0 +1,66 @@
+# Movies mode
+
+Status: **step 1 implemented (2026-12-12)**: folders chosen on the TV, films and series from file names, optional TMDB details, mpv playback with resume and next episode. It was tested on the dev machine with generated videos: the endpoints with curl, playback in a real mpv (with video and audio switched off), and the screens in headless Chromium. **It has not been tried on the TV yet, and TMDB has not been tried with a real key.**
+
+## What it does
+
+Choose **Movies** on the first screen. There are no profiles: one resume list for the box, like SVT Play.
+
+- **Settings** (in the Home menu): **+ Add a folder…** opens a folder browser (Home, `~/Videos`, `/mnt`, `/media`, `/run/media/<you>`, `/srv`); go into a folder and choose **Add this folder**. Enter on a folder in the list, then Enter again, removes it (the files stay). Also: the subtitle choice (each file's default, off, Swedish, English), **Scan the folders again**, and the TMDB key.
+- **Home**: a menu (Films, Series, Search, Settings, Switch service), then **Continue watching** (unfinished films and episodes, and the next episode of a series whose last watched episode is finished), then **Recently added**.
+- **Films**: every film, A–Z (`The` and `A` are ignored). **Series** → a series page: its description, then one row per season (season 0 is **Specials**).
+- The focused card's title, year, rating and description show above the rows.
+- **Enter** plays a film or episode from where you stopped. **R** plays from the start. **W** marks it watched (or clears it; on a series, all episodes). **U** scans the folders again. **/** searches films and series by name.
+
+In the player (mpv's own keys, `config/mpv/input.conf`): **Space** pause, **← →** ±10 s, **↑ ↓** ±60 s, **9**/**0** volume, **M** mute, **C** subtitles, **A** audio track, **I** title and time, **N** next episode, **Esc**/**Q** stop. When an episode ends, the next one in the series starts by itself. The CouchTube window sends the same keys to mpv if it still has the keyboard (in case mpv's window did not take the focus).
+
+## How files are understood
+
+- Videos: `mkv mp4 m4v avi mov webm ts m2ts wmv mpg mpeg ogv flv divx`, at least 10 MB. Hidden folders, `Sample`, `Extras`, `Featurettes`, `Trailers` and similar folders, and files named `…sample` are left out. Symlinks are followed (each real folder once), up to 8 folders deep.
+- **Episodes**: `S01E02`, `s1e2`, `S01.E02`, `1x02` in the name, or a file starting with a number inside a `Season 2` (`Series`, `Staffel`, `Säsong`, `S2`) folder. The series name comes from the show's folder (the first folder above that is not a season folder), else from the text before `S01E02`. `Specials` is season 0. For `S01E01E02` the first number is used.
+- **Films**: everything else. `The.Matrix.1999.1080p.BluRay.x264` becomes *The Matrix* (1999): dots and underscores become spaces (unless the name already has spaces, as in *Mr. Nobody*), `[tags]` go, and the name is cut at the year or the first release word (`1080p`, `BluRay`, `WEB-DL`, `x265`, …). A file without a year in a folder with one (`Alien (1979)/alien.mkv`) takes the folder's.
+- **Pictures**, in this order: a picture next to the file (`<name>-poster.jpg`, `<name>.jpg`; for a film alone in its folder also `poster`, `folder`, `cover`; for a series `poster`/`folder`/`cover`/`show` in its folder; for an episode `<name>-thumb.jpg`), then TMDB's, then a frame grabbed with `ffmpeg` (7 minutes into a film, 2½ into an episode). Grabbed frames and TMDB pictures are kept in `<data>/movies-art/`.
+- **Subtitles**: mpv loads the file's own tracks and subtitle files next to it (`Movie.srt`, `Movie.sv.srt`, `--sub-auto=fuzzy`). The setting picks the language (`--slang`) or turns them off.
+- **Ids** are made from the path: renaming or moving a file makes it new (its resume point is lost).
+- The folders are scanned when CouchTube starts, when a folder is added or removed, on **U**, and again in the background when a screen opens and the last scan is more than 10 minutes old.
+
+## TMDB (optional)
+
+With a key, films and series get TMDB's title, year, rating, description and poster, and episodes their names, descriptions and pictures. Get a free key at themoviedb.org → Settings → API (the **API key** or the **API read access token**; both work). Either type it on the settings screen (saved in the database), or set `COUCHTUBE_TMDB_KEY` (which then wins). `COUCHTUBE_TMDB_LANGUAGE` sets the language of the answers (default `en-US`, e.g. `sv-SE`).
+
+Only the title and year parsed from each file name are sent, one request at a time. Answers are kept in the `movie_meta` table: a film is looked up once; one TMDB did not find is asked again after a week. **Look everything up again** on the settings screen forgets them all (after renaming files, or when a match was wrong). Without a key nothing is sent anywhere.
+
+## Limits
+
+- mpv opens its own fullscreen window above the kiosk. On KDE Wayland KWin may keep Firefox in front (see [`legacy-mpv.md`](legacy-mpv.md)): if so, add a window rule for mpv (force fullscreen, keep above, accept focus).
+- No profiles: everyone shares one resume list.
+- The phone remote's pause, seek, volume, mute, CC, next and stop work; it cannot choose what to play.
+- Matching is by name only; a wrong TMDB match cannot be corrected one film at a time yet (rename the file, then **Look everything up again**).
+- A file on a disk that is not mounted disappears from the lists at the next scan; its resume point comes back with it.
+
+## API
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/api/movies/home`, `/api/movies/films`, `/api/movies/series` | `{title, description, sections:[{id, title, cards}], busy, folders}` |
+| GET | `/api/movies/series/{id}` | a series: one section per season |
+| GET | `/api/movies/search?q=` | one section of films and series |
+| GET | `/api/movies/art/{id}` | the card's picture (local, TMDB or a grabbed frame), 404 if none |
+| POST | `/api/movies/play` | `{id, start?}`; plays in mpv from the saved position unless `start` is given |
+| POST | `/api/movies/command` | `{cmd, value?}`: `pause`, `seek`, `volume`, `mute`, `subtitles`, `audio`, `info`, `next` while mpv plays |
+| POST | `/api/movies/watched` | `{id, watched}`; on a series, all its episodes |
+| GET/PUT | `/api/movies/settings` | `{folders:[{path, exists}], tmdb, tmdb_error, language, subtitles, films, series, episodes, busy}`; PUT `{tmdb_key?, subtitles?}` (`""` forgets the key / uses each file's default) |
+| POST/DELETE | `/api/movies/folders` | `{path}`: an absolute, existing folder |
+| GET | `/api/movies/browse?path=` | `{path, parent, folders:[{name, path}]}`; without `path`, the starting places |
+| POST | `/api/movies/rescan` | `{details?}`: scan again; `details: true` also asks TMDB about everything again |
+
+A card is `{kind, id, title, meta, overview, poster, resume, completed, length}`; `kind` is `movie`, `episode` or `series`. `busy` is true while the folders are scanned or titles looked up: the screens ask again every 3 s. `length` is known once a file has been played.
+
+Code: `src/movies.rs` (routes, cards, pictures, background jobs), `src/movies_library.rs` (scan and name parsing), `src/movies_tmdb.rs`, `src/movies_db.rs` (tables `movie_folders`, `movie_progress`, `movie_meta`); `frontend/src/MoviesHome.tsx`.
+
+## Possible next steps
+
+- Fix a wrong TMDB match by hand (search TMDB from the card).
+- Profiles, if more than one person watches.
+- Collections (film series), genres, sorting by year or date added.
+- Phone remote: browse and start a film.

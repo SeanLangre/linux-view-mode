@@ -327,7 +327,7 @@ button:disabled, select:disabled { opacity: 0.5; }
 .build-version { position: fixed; right: 1rem; bottom: 0.5rem; z-index: 5; font-size: 0.7rem; color: var(--muted); opacity: 0.7; pointer-events: none; }
 
 /* First screen: choose YouTube, Twitch or Music. */
-.mode-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem; margin-top: 3rem; max-width: 90rem; }
+.mode-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.6rem; margin-top: 3rem; max-width: 100rem; }
 .mode-card { padding: 2.4rem 1.2rem; }
 .mode-card .profile-avatar { width: 7rem; height: 7rem; font-size: 3.5rem; }
 .mode-card strong { font-size: 1.8rem; }
@@ -399,3 +399,19 @@ button:disabled, select:disabled { opacity: 0.5; }
 /* SVT Play: the Home menu sits in a row above SVT's own rows. */
 .svt-menu { flex: 0 0 auto; min-width: 17rem; text-align: left; }
 .svt-description { max-width: 70rem; margin: 0 0 0.6rem; }
+
+/* Movies: posters (2:3) for films and series, wide frames for episodes, and the settings lists. */
+.carousel .card.mv-poster { flex-basis: calc((100vw - 2 * var(--gutter) - 6 * var(--gap)) / 7.3); }
+.mv-poster .thumb { aspect-ratio: 2 / 3; }
+.mv-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.thumb .mv-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; color: var(--muted); font-weight: 650; text-align: center; }
+.thumb img { position: relative; }
+.mv-details { max-width: 70rem; min-height: 5.5rem; margin: 0 0 0.6rem; }
+.mv-details p { display: -webkit-box; margin: 0.4rem 0 0; overflow: hidden; color: var(--muted); -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.mv-settings { max-width: 80rem; }
+.mv-list { display: grid; gap: 0.5rem; max-width: 60rem; }
+.mv-list button { display: grid; gap: 0.2rem; padding: 0.8rem 1rem; text-align: left; background: var(--surface-2); }
+.mv-list button:focus, .mv-folder:focus { outline: 0.2rem solid var(--focus); }
+.mv-list button.mv-danger { background: #6b2323; }
+.mv-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-playing { position: fixed; inset: 0; z-index: 90; display: grid; place-content: center; gap: 1rem; padding: 3rem; background: #000; text-align: center; font-size: 1.4rem; }

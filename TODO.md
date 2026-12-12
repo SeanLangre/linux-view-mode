@@ -5,7 +5,7 @@ Checklist for the [roadmap](docs/roadmap.md). Remove items once they are verifie
 ## Planned modes
 
 - [ ] SVT Play mode, step 1 (built 2026-12-11, see [`docs/README-svt.md`](docs/README-svt.md); checked against the real SVT in headless Firefox/Chromium, **not seen on the TV**): the SVT Play tile; Home rows load with pictures; Live channels play (SVT 1/2/24, Barn, Kunskapskanalen); Categories, Search (`/`) and a series' seasons; a programme plays, Esc, play again: it resumes and shows in Continue watching; **R** starts from the beginning; **C** subtitles; seek with the arrows; check that 1080p plays smoothly on the RN96 (H.264 is chosen first)
-- [ ] movies from local -mode
+- [ ] Movies mode, step 1 (built 2026-12-12, see [`docs/README-movies.md`](docs/README-movies.md); checked with generated videos, a muted real mpv and headless Chromium, **not seen on the TV**, TMDB **not tried with a real key**): the Movies tile; Settings → Add a folder (browse to the real films folder / NAS mount); films and series appear with the right names (check odd names, and series in `Show/Season N/` folders); pictures (local poster, TMDB, else a grabbed frame); Enter plays in mpv **above the kiosk** (if Firefox stays in front, add the KWin rule from `legacy-mpv.md`); keys in mpv (C subtitles, A audio, N next); Esc, play again: it resumes and shows in Continue watching; an episode that ends starts the next one; **W**, **R**, **/**; HEVC/4K and DTS/AC-3 files play smoothly on the RN96 (VA-API); add a TMDB key on the settings screen and check posters, descriptions and episode names; phone remote: pause, seek, CC, next, stop
 
 ## Next: continue here (written 2026-11-09)
 
