@@ -570,7 +570,7 @@ impl Movies {
             }
         }
         let _ = std::fs::remove_file(&partial);
-        tracing::debug!(file=%item.path.display(), "could not grab a frame for a picture");
+        tracing::warn!(file=%item.path.display(), "ffmpeg could not grab a frame for a picture (not retried until the next scan)");
         self.0.no_art.lock().unwrap().insert(item.id.clone());
         None
     }
