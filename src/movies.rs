@@ -321,11 +321,17 @@ impl Movies {
         let Kind::Episode { season, episode, .. } = item.kind else { return self.movie_card(item, progress) };
         let meta = self.episode_meta(library, item);
         let name = meta.as_ref().map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| item.title.clone());
-        let code = format!("S{season:02}E{episode:02}");
+        // Episode 0: a file with only a season (`Show S04 Title`).
+        let code = if episode == 0 { format!("S{season:02}") } else { format!("S{season:02}E{episode:02}") };
+        let name = if name.is_empty() && episode == 0 { item.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { name };
         let series = library.series_of(item).map(|s| self.series_meta(s).map(|m| m.title).filter(|t| !t.is_empty()).unwrap_or_else(|| s.name.clone()));
         let (title, meta_line) = match (with_series, series) {
             (true, Some(series)) => (series, if name.is_empty() { code } else { format!("{code} · {name}") }),
-            _ => (if name.is_empty() { format!("Episode {episode}") } else { format!("{episode}. {name}") }, code),
+            _ => (match (name.is_empty(), episode) {
+                (_, 0) => name,
+                (true, _) => format!("Episode {episode}"),
+                (false, _) => format!("{episode}. {name}"),
+            }, code),
         };
         let mut card = Card {
             kind: "episode",
@@ -490,7 +496,8 @@ impl Movies {
             Kind::Episode { season, episode, .. } => {
                 let series = library.series_of(item).map(|s| s.name.clone()).unwrap_or_default();
                 let name = self.episode_meta(&library, item).map(|m| m.name).filter(|n| !n.is_empty()).unwrap_or_else(|| item.title.clone());
-                [series, format!("S{season:02}E{episode:02}"), name].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+                let code = if *episode == 0 { format!("S{season:02}") } else { format!("S{season:02}E{episode:02}") };
+                [series, code, name].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
             }
         };
         let file = |item: &Item| MovieStart { item: item.id.clone(), path: item.path.clone(), title: title(item) };

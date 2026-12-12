@@ -257,7 +257,7 @@ fn parse(path: &Path, root: &Path, names: &[String]) -> Parsed {
         Some(folder) => tidy(&folder_name(folder)),
         None => folders.first().map(|f| show_part(&tidy(&folder_name(f)))).unwrap_or_default(),
     };
-    let marker = episode_marker(&name).or_else(|| worded_marker(&name)).or_else(|| dotted_marker(&stem)).or_else(|| {
+    let marker = special_marker(&name).or_else(|| episode_marker(&name)).or_else(|| worded_marker(&name)).or_else(|| dotted_marker(&stem)).or_else(|| season_marker(&name)).or_else(|| {
         // `Season 2/03 - Title.mkv`, or `Show/03 - Title.mkv` among other numbered files: the
         // episode from the leading number, the season from the folder (else 1).
         let (episode, end) = leading_episode(&name)?;
@@ -351,6 +351,55 @@ fn show_part(name: &str) -> String {
         Some((at, _)) => name[..at].trim_matches(|c: char| !c.is_alphanumeric() && c != ')').trim().to_owned(),
         None => String::new(),
     }
+}
+
+/// `Ghost Adventures S04 Special02 Title`, `S04 Special 2`, `S04 SP02`: a special belongs to
+/// season 0 (Specials), whichever season it was released with.
+fn special_marker(name: &str) -> Option<(usize, usize, u32, u32)> {
+    let words = tokens(name);
+    for (index, (start, word)) in words.iter().enumerate() {
+        // All in one word: `S03SP2`, `S03Special02`.
+        if let Some(rest) = word.strip_prefix('s') {
+            let season_len = digits_len(rest);
+            let after = &rest[season_len..];
+            let number = ["special", "sp"].iter().find_map(|w| after.strip_prefix(w)).filter(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
+            if (1..=2).contains(&season_len)
+                && let Some(Ok(episode)) = number.map(str::parse::<u32>)
+            {
+                return Some((*start, start + word.len(), 0, episode));
+            }
+        }
+        if word.strip_prefix('s').filter(|d| (1..=2).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())).is_none() {
+            continue;
+        }
+        let Some((at, next)) = words.get(index + 1) else { continue };
+        let number = |text: &str| (!text.is_empty() && text.len() <= 3 && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse::<u32>().ok()).flatten();
+        // `Special02` / `SP02` as one word, or `Special 2` as two.
+        let joined = ["special", "sp"].iter().find_map(|w| next.strip_prefix(w).and_then(number)).map(|n| (n, at + next.len()));
+        let separate = (next == "special" || next == "sp")
+            .then(|| words.get(index + 2).and_then(|(at, n)| Some((number(n)?, at + n.len()))))
+            .flatten();
+        if let Some((episode, end)) = joined.or(separate) {
+            return Some((*start, end, 0, episode));
+        }
+    }
+    None
+}
+
+/// The catch-all: any standalone `S01`–`S99` makes a name an episode of that season. The episode
+/// number is the first separate number after it (`S04 - 05`), else 0 (sorted by file name).
+fn season_marker(name: &str) -> Option<(usize, usize, u32, u32)> {
+    let words = tokens(name);
+    let number = |text: &str| (!text.is_empty() && text.len() <= 3 && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse::<u32>().ok()).flatten();
+    for (index, (start, word)) in words.iter().enumerate() {
+        let Some(season) = word.strip_prefix('s').filter(|d| (1..=2).contains(&d.len())).and_then(number) else { continue };
+        let end = start + word.len();
+        return Some(match words.get(index + 1).and_then(|(at, w)| Some((number(w)?, at + w.len()))) {
+            Some((episode, after)) => (*start, after, season, episode),
+            None => (*start, end, season, 0),
+        });
+    }
+    None
 }
 
 /// `The X-Files Season 01 Episode 12 - Fire`, `Säsong 1 Avsnitt 2`: `(start, end, season, episode)`.
@@ -477,6 +526,32 @@ fn episode_marker(name: &str) -> Option<(usize, usize, u32, u32)> {
                         _ => break,
                     }
                 }
+                return Some((start, end, season, episode));
+            }
+        }
+        // Looser: `S04 - E05`, `S04 Ep 05`, `S04 Episode 5`, `s2 - 04`.
+        if matches!(bytes[start], b'S' | b's')
+            && let Some((Some(season), at)) = digits(start + 1, 2)
+            && at < bytes.len()
+            && !bytes[at].is_ascii_alphanumeric()
+        {
+            let skip = |mut p: usize| {
+                while p < bytes.len() && matches!(bytes[p], b'.' | b' ' | b'_' | b'-') {
+                    p += 1;
+                }
+                p
+            };
+            let mut p = skip(at);
+            let rest = name[p..].to_ascii_lowercase();
+            if let Some(word) = ["episode", "ep", "e"].into_iter().find(|w| {
+                rest.starts_with(w) && rest[w.len()..].starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | ' ' | '_' | '-'))
+            }) {
+                p = skip(p + word.len());
+            }
+            if p - at <= 12
+                && let Some((Some(episode), end)) = digits(p, 3)
+                && (end == bytes.len() || !bytes[end].is_ascii_alphanumeric())
+            {
                 return Some((start, end, season, episode));
             }
         }
@@ -633,6 +708,30 @@ mod tests {
             episode("The X-Files", 1, 12, "Fire", Some("/tv/The X-Files"))
         );
         assert_eq!(parse_test(Path::new("/tv/Bron Säsong 2 Avsnitt 3.mkv"), root), episode("Bron", 2, 3, "", None));
+        assert_eq!(
+            parse_test(Path::new("/tv/Mob Psycho 100/mob psycho 100 s2 - 04.mkv"), root),
+            episode("Mob Psycho 100", 2, 4, "", Some("/tv/Mob Psycho 100"))
+        );
+        assert_eq!(parse_test(Path::new("/tv/mob psycho 100 s2 - 04 [1080p].mkv"), root), episode("mob psycho 100", 2, 4, "", None));
+        assert_eq!(
+            parse_test(Path::new("/tv/Ghost Adventures/Season 4/Ghost Adventures S04 Special02 Scariest Moments.mkv"), root),
+            episode("Ghost Adventures", 0, 2, "Scariest Moments", Some("/tv/Ghost Adventures"))
+        );
+        assert_eq!(special_marker("Show S04 Special 3"), Some((5, 18, 0, 3)));
+        assert_eq!(
+            parse_test(Path::new("/tv/Ghost Adventures/Ghost Adventures S04 Lockdown Edition.mkv"), root),
+            episode("Ghost Adventures", 4, 0, "Lockdown Edition", Some("/tv/Ghost Adventures"))
+        );
+        assert_eq!(season_marker("Show S2 - 04 Title"), Some((5, 12, 2, 4)));
+        assert_eq!(season_marker("Show S04 720p"), Some((5, 8, 4, 0)));
+        assert_eq!(season_marker("Lost Souls"), None);
+        assert_eq!(special_marker("Show S04 SP01 x"), Some((5, 13, 0, 1)));
+        assert_eq!(
+            parse_test(Path::new("/tv/Ghost Adventures/Ghost Adventures S03SP2 Trans-Allegheny LIVE Pt 2.mkv"), root),
+            episode("Ghost Adventures", 0, 2, "Trans-Allegheny LIVE Pt 2", Some("/tv/Ghost Adventures"))
+        );
+        assert_eq!(special_marker("Show S03Special02"), Some((5, 17, 0, 2)));
+        assert_eq!(special_marker("Show S04E02 Special Guests"), None);
         assert_eq!(worded_marker("Season 1 E04 x"), Some((0, 12, 1, 4)));
         assert_eq!(worded_marker("Series 7 of Taskmaster"), None);
         assert_eq!(leading_episode("E03 Title"), Some((3, 3)));
@@ -650,6 +749,12 @@ mod tests {
         assert_eq!(episode_marker("Glass S01E02"), Some((6, 12, 1, 2)));
         assert_eq!(episode_marker("1x02 Pilot"), Some((0, 4, 1, 2)));
         assert_eq!(episode_marker("Mass Effect"), None);
+        assert_eq!(episode_marker("mob psycho 100 s2 - 04"), Some((15, 22, 2, 4)));
+        assert_eq!(episode_marker("Ghost Adventures S04 - E05 - Title"), Some((17, 26, 4, 5)));
+        assert_eq!(episode_marker("Ghost Adventures S04 Ep05"), Some((17, 25, 4, 5)));
+        assert_eq!(episode_marker("Ghost Adventures S04 Episode 5"), Some((17, 30, 4, 5)));
+        assert_eq!(episode_marker("Show S2 720p"), None);
+        assert_eq!(episode_marker("Show S2 - 2019"), None);
         assert_eq!(episode_marker("Movie 1920x1080"), None);
         assert_eq!(episode_marker("Tess01E02"), None);
         assert_eq!(season_number("Season 03"), Some(3));

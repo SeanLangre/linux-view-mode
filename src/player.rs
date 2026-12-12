@@ -943,7 +943,16 @@ mod tests {
         player.0.lock().await.executable =
             fake(&directory, "fake-mpv", &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexec sleep 60\n", log.display()));
         let file = directory.join("-Alien (1979).mkv");
-        let session = player.play_file("0123456789abcdef", &file, Some(125.0), "Alien\n", Some("sv")).await.unwrap();
+        // Another test forking while the fake was being written can briefly keep it "busy" (ETXTBSY).
+        let mut tries = 0;
+        let session = loop {
+            match player.play_file("0123456789abcdef", &file, Some(125.0), "Alien\n", Some("sv")).await {
+                Ok(session) => break session,
+                Err(err) if tries < 20 && format!("{err:#}").contains("busy") => tries += 1,
+                Err(err) => panic!("{err:#}"),
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
         let status = player.status().await.unwrap();
         assert_eq!((status.id.as_deref(), status.session, status.page), (Some("movies:0123456789abcdef"), Some(session), None));
         let args = tokio::time::timeout(Duration::from_secs(3), async {
