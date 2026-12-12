@@ -105,7 +105,7 @@ pub fn scan(folders: &[PathBuf]) -> Library {
     for (path, added, root) in files {
         let Some(parent) = path.parent() else { continue };
         let names = listings.entry(parent.to_path_buf()).or_insert_with(|| list_names(parent));
-        let parsed = parse(&path, root);
+        let parsed = parse(&path, root, names);
         let id = hash_id(&path.to_string_lossy());
         let item = match parsed {
             Parsed::Movie { title, year } => {
@@ -243,22 +243,30 @@ enum Parsed {
     Episode { series: String, year: Option<u16>, season: u32, episode: u32, title: String, show_folder: Option<PathBuf> },
 }
 
-fn parse(path: &Path, root: &Path) -> Parsed {
+/// `names` are the file names in the file's folder (to tell a folder of numbered episodes from
+/// a folder of films).
+fn parse(path: &Path, root: &Path, names: &[String]) -> Parsed {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let name = tidy(&stem);
     // Folders between the library root and the file, nearest first.
     let folders: Vec<&Path> = path.ancestors().skip(1).take_while(|p| *p != root && p.starts_with(root)).collect();
     let season_folder = folders.first().and_then(|f| season_number(&folder_name(f)));
     let show_folder = folders.iter().find(|f| season_number(&folder_name(f)).is_none()).map(|f| f.to_path_buf());
-    let marker = episode_marker(&name).or_else(|| {
-        // `Season 2/03 - Title.mkv`: the season from the folder, the episode from the leading number.
-        let season = season_folder?;
-        let digits: String = name.chars().take_while(char::is_ascii_digit).collect();
-        let episode = digits.parse().ok().filter(|_| (1..=3).contains(&digits.len()))?;
-        Some((0, digits.len(), season, episode))
+    // `Futurama Season 1/…` with no show folder above it: the show's name is in the season folder.
+    let show_name = match &show_folder {
+        Some(folder) => tidy(&folder_name(folder)),
+        None => folders.first().map(|f| show_part(&tidy(&folder_name(f)))).unwrap_or_default(),
+    };
+    let marker = episode_marker(&name).or_else(|| dotted_marker(&stem)).or_else(|| {
+        // `Season 2/03 - Title.mkv`, or `Show/03 - Title.mkv` among other numbered files: the
+        // episode from the leading number, the season from the folder (else 1).
+        let episode = leading_number(&name)?;
+        let numbered_folder = !folders.is_empty() && numbered_videos(names) && title_and_year(&name).1.is_none();
+        let season = season_folder.or(numbered_folder.then_some(1))?;
+        Some((0, digits_len(&name), season, episode))
     });
     if let Some((start, end, season, episode)) = marker {
-        let (from_folder, folder_year) = show_folder.as_deref().map(|f| title_and_year(&tidy(&folder_name(f)))).unwrap_or_default();
+        let (from_folder, folder_year) = title_and_year(&show_name);
         let (from_file, file_year) = title_and_year(&name[..start]);
         let series = if from_folder.is_empty() { from_file } else { from_folder };
         let series = if series.is_empty() { "Unknown series".to_owned() } else { series };
@@ -300,11 +308,90 @@ fn tidy(name: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `Season 2`, `S02`, `Series 3`, `Staffel 1`, `Säsong 4`, `Specials` (season 0).
+const SEASON_WORDS: [&str; 6] = ["season", "series", "staffel", "säsong", "saison", "temporada"];
+
+/// The words of a name in lowercase, with their byte offsets.
+fn tokens(name: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (at, c) in name.char_indices().chain(std::iter::once((name.len(), ' '))) {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                out.push((from, name[from..at].to_lowercase()));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where the season part of a folder name starts (`Futurama - Season 1` → 11).
+fn season_at(name: &str) -> Option<(usize, u32)> {
+    let words = tokens(name);
+    for (index, (at, word)) in words.iter().enumerate() {
+        let number = |text: &str| (!text.is_empty() && text.len() <= 3 && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse().ok()).flatten();
+        if SEASON_WORDS.contains(&word.as_str())
+            && let Some(n) = words.get(index + 1).and_then(|(_, next)| number(next))
+        {
+            return Some((*at, n));
+        }
+        if let Some(n) = word.strip_prefix('s').and_then(|rest| (rest.len() <= 2).then(|| number(rest)).flatten()) {
+            return Some((*at, n));
+        }
+    }
+    None
+}
+
+/// The show's name in a season folder's name (`Futurama Season 1` → `Futurama`).
+fn show_part(name: &str) -> String {
+    match season_at(name) {
+        Some((at, _)) => name[..at].trim_matches(|c: char| !c.is_alphanumeric() && c != ')').trim().to_owned(),
+        None => String::new(),
+    }
+}
+
+/// `01.04 - Title` (season.episode at the start of the name).
+fn dotted_marker(stem: &str) -> Option<(usize, usize, u32, u32)> {
+    let season_len = digits_len(stem);
+    let rest = stem.get(season_len..)?.strip_prefix('.')?;
+    let episode_len = digits_len(rest);
+    let end = season_len + 1 + episode_len;
+    let boundary = stem[end..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+    ((1..=2).contains(&season_len) && (2..=3).contains(&episode_len) && boundary)
+        .then(|| Some((0, end, stem[..season_len].parse().ok()?, rest[..episode_len].parse().ok()?)))
+        .flatten()
+}
+
+fn digits_len(text: &str) -> usize {
+    text.bytes().take_while(u8::is_ascii_digit).count()
+}
+
+/// An episode number starting a name: 1-3 digits, then a separator (`03 - Title`, `03 Title`).
+fn leading_number(name: &str) -> Option<u32> {
+    let len = digits_len(name);
+    let separated = name[len..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+    ((1..=3).contains(&len) && separated).then(|| name[..len].parse().ok()).flatten()
+}
+
+/// A folder of episodes numbered without `S01E02`: at least two videos, and most of them start
+/// with a number.
+fn numbered_videos(names: &[String]) -> bool {
+    let videos: Vec<&String> = names.iter().filter(|n| is_video(Path::new(n.as_str()))).collect();
+    let numbered = videos.iter().filter(|n| leading_number(&tidy(n.rsplit_once('.').map_or(n.as_str(), |(stem, _)| stem))).is_some()).count();
+    numbered >= 2 && numbered * 2 >= videos.len()
+}
+
+/// `Season 2`, `S02`, `Series 3`, `Staffel 1`, `Säsong 4`, `Futurama Season 1`, `Show - S01`,
+/// `Specials` (season 0).
 fn season_number(name: &str) -> Option<u32> {
     let lower = name.trim().to_lowercase();
     if lower == "specials" {
         return Some(0);
+    }
+    if let Some((_, n)) = season_at(name) {
+        return Some(n);
     }
     for prefix in ["season", "series", "staffel", "säsong", "saison", "temporada", "s"] {
         if let Some(rest) = lower.strip_prefix(prefix) {
@@ -423,6 +510,10 @@ pub fn sort_key(title: &str) -> String {
 mod tests {
     use super::*;
 
+    fn parse_test(path: &Path, root: &Path) -> Parsed {
+        parse(path, root, &[])
+    }
+
     fn movie(title: &str, year: Option<u16>) -> Parsed {
         Parsed::Movie { title: title.into(), year }
     }
@@ -430,14 +521,14 @@ mod tests {
     #[test]
     fn movie_names_lose_their_release_details() {
         let root = Path::new("/m");
-        assert_eq!(parse(Path::new("/m/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv"), root), movie("The Matrix", Some(1999)));
-        assert_eq!(parse(Path::new("/m/2001 A Space Odyssey (1968).mkv"), root), movie("2001 A Space Odyssey", Some(1968)));
-        assert_eq!(parse(Path::new("/m/1917.mkv"), root), movie("1917", None));
-        assert_eq!(parse(Path::new("/m/Blade_Runner_2049_(2017)_[RARBG].mp4"), root), movie("Blade Runner 2049", Some(2017)));
-        assert_eq!(parse(Path::new("/m/Mr. Nobody.avi"), root), movie("Mr. Nobody", None));
-        assert_eq!(parse(Path::new("/m/Heat 2160p.mkv"), root), movie("Heat", None));
+        assert_eq!(parse_test(Path::new("/m/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv"), root), movie("The Matrix", Some(1999)));
+        assert_eq!(parse_test(Path::new("/m/2001 A Space Odyssey (1968).mkv"), root), movie("2001 A Space Odyssey", Some(1968)));
+        assert_eq!(parse_test(Path::new("/m/1917.mkv"), root), movie("1917", None));
+        assert_eq!(parse_test(Path::new("/m/Blade_Runner_2049_(2017)_[RARBG].mp4"), root), movie("Blade Runner 2049", Some(2017)));
+        assert_eq!(parse_test(Path::new("/m/Mr. Nobody.avi"), root), movie("Mr. Nobody", None));
+        assert_eq!(parse_test(Path::new("/m/Heat 2160p.mkv"), root), movie("Heat", None));
         // The film's own folder has the year the file name lacks.
-        assert_eq!(parse(Path::new("/m/Alien (1979)/alien.mkv"), root), movie("Alien", Some(1979)));
+        assert_eq!(parse_test(Path::new("/m/Alien (1979)/alien.mkv"), root), movie("Alien", Some(1979)));
     }
 
     #[test]
@@ -447,21 +538,53 @@ mod tests {
             series: series.into(), year, season, episode, title: title.into(), show_folder: folder.map(PathBuf::from),
         };
         assert_eq!(
-            parse(Path::new("/tv/Breaking.Bad.S01E02.720p.HDTV.mkv"), root),
+            parse_test(Path::new("/tv/Breaking.Bad.S01E02.720p.HDTV.mkv"), root),
             episode("Breaking Bad", None, 1, 2, "", None)
         );
         assert_eq!(
-            parse(Path::new("/tv/The Wire (2002)/Season 1/The Wire - S01E03 - The Buys.mkv"), root),
+            parse_test(Path::new("/tv/The Wire (2002)/Season 1/The Wire - S01E03 - The Buys.mkv"), root),
             episode("The Wire", Some(2002), 1, 3, "The Buys", Some("/tv/The Wire (2002)"))
         );
         assert_eq!(
-            parse(Path::new("/tv/Fargo/Season 2/04 - Fear and Trembling.mkv"), root),
+            parse_test(Path::new("/tv/Fargo/Season 2/04 - Fear and Trembling.mkv"), root),
             episode("Fargo", None, 2, 4, "Fear and Trembling", Some("/tv/Fargo"))
         );
-        assert_eq!(parse(Path::new("/tv/Show/show.3x07.mkv"), root), episode("Show", None, 3, 7, "", Some("/tv/Show")));
-        assert_eq!(parse(Path::new("/tv/Show/Show.S02E01E02.mkv"), root), episode("Show", None, 2, 1, "", Some("/tv/Show")));
+        assert_eq!(parse_test(Path::new("/tv/Show/show.3x07.mkv"), root), episode("Show", None, 3, 7, "", Some("/tv/Show")));
+        assert_eq!(parse_test(Path::new("/tv/Show/Show.S02E01E02.mkv"), root), episode("Show", None, 2, 1, "", Some("/tv/Show")));
         // Specials are season 0.
-        assert_eq!(parse(Path::new("/tv/Show/Specials/Show S00E01.mkv"), root), episode("Show", None, 0, 1, "", Some("/tv/Show")));
+        assert_eq!(parse_test(Path::new("/tv/Show/Specials/Show S00E01.mkv"), root), episode("Show", None, 0, 1, "", Some("/tv/Show")));
+    }
+
+    #[test]
+    fn dotted_and_numbered_episodes_and_named_season_folders() {
+        let root = Path::new("/tv");
+        let episode = |series: &str, season, episode, title: &str, folder: Option<&str>| Parsed::Episode {
+            series: series.into(), year: None, season, episode, title: title.into(), show_folder: folder.map(PathBuf::from),
+        };
+        assert_eq!(
+            parse_test(Path::new("/tv/Futurama/01.04 - Love's Labours Lost In Space.mkv"), root),
+            episode("Futurama", 1, 4, "Love's Labours Lost In Space", Some("/tv/Futurama"))
+        );
+        assert_eq!(
+            parse_test(Path::new("/tv/Futurama/00.04 - Futurama Live Post-Show.mkv"), root),
+            episode("Futurama", 0, 4, "Futurama Live Post-Show", Some("/tv/Futurama"))
+        );
+        let names: Vec<String> = ["01 - Candy Monster.mkv", "02 - Dating.mkv", "poster.jpg"].map(str::to_owned).to_vec();
+        assert_eq!(
+            parse(Path::new("/tv/Bravest Warriors/01 - Candy Monster.mkv"), root, &names),
+            episode("Bravest Warriors", 1, 1, "Candy Monster", Some("/tv/Bravest Warriors"))
+        );
+        let names: Vec<String> = ["01 Dating.mkv", "02 Trapped.mkv"].map(str::to_owned).to_vec();
+        assert_eq!(parse(Path::new("/tv/Show Season 2/01 Dating.mkv"), root, &names), episode("Show", 2, 1, "Dating", None));
+        assert_eq!(
+            parse_test(Path::new("/tv/Futurama/Futurama - S03/03 - Title.mkv"), root),
+            episode("Futurama", 3, 3, "Title", Some("/tv/Futurama"))
+        );
+        // Films that start with a number stay films.
+        let films: Vec<String> = ["12 Angry Men (1957).mkv", "21 Jump Street (2012).mkv", "Heat.mkv"].map(str::to_owned).to_vec();
+        assert_eq!(parse(Path::new("/m/Films/12 Angry Men (1957).mkv"), Path::new("/m"), &films), movie("12 Angry Men", Some(1957)));
+        assert_eq!(parse(Path::new("/m/300.mkv"), Path::new("/m"), &films), movie("300", None));
+        assert_eq!(parse_test(Path::new("/m/Movie 2.0.mkv"), Path::new("/m")), movie("Movie 2.0", None));
     }
 
     #[test]
