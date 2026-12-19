@@ -147,8 +147,17 @@ pub async fn view_count(id: &str) -> Result<Option<u64>> {
     Ok(info["view_count"].as_u64())
 }
 
-/// Title and channel of one video (no download), used to turn a pasted video into a search.
-pub async fn video_info(id: &str) -> Result<(String, Option<String>, Option<String>)> {
+/// What YouTube says about one video; flat lists leave some of it out, and never have the tags.
+pub struct VideoInfo {
+    pub title: String,
+    pub channel_id: Option<String>,
+    pub channel: Option<String>,
+    /// The uploader's own keywords; often empty.
+    pub tags: Vec<String>,
+}
+
+/// Title, channel and tags of one video (no download), used to turn a video into a search.
+pub async fn video_info(id: &str) -> Result<VideoInfo> {
     if !is_video_id(id) {
         bail!("invalid video id");
     }
@@ -161,7 +170,8 @@ pub async fn video_info(id: &str) -> Result<(String, Option<String>, Option<Stri
     let info: serde_json::Value = serde_json::from_slice(&json).context("unexpected yt-dlp output")?;
     let title = info["title"].as_str().context("video has no title")?.to_string();
     let text = |key: &str| info[key].as_str().map(str::to_string);
-    Ok((title, text("channel_id"), text("channel").or_else(|| text("uploader"))))
+    let tags = info["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect();
+    Ok(VideoInfo { title, channel_id: text("channel_id"), channel: text("channel").or_else(|| text("uploader")), tags })
 }
 
 /// Resolves a video the way playback would (no download); fails for private, deleted or blocked videos.

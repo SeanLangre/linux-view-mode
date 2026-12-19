@@ -305,6 +305,106 @@ pub fn query_from_title(title: &str) -> String {
     if query.is_empty() { title.trim().to_string() } else { query }
 }
 
+/// Results asked for by "More like this"; many, because the video's own channel is then left out.
+pub const SIMILAR_LIMIT: u32 = 50;
+
+/// The search for "More like this": the title without tags and without the creator's own name,
+/// which would mostly find that creator again. The name stays if too little would be left.
+pub fn similar_query(title: &str, channel: Option<&str>) -> String {
+    let query = query_from_title(title);
+    let name: Vec<String> = stems(&creator(channel.unwrap_or("")));
+    if name.is_empty() {
+        return query;
+    }
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let mut kept = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        // A run of title words that spells exactly the creator's name is skipped.
+        let run = (i + 1..=words.len()).find(|&end| stems(&words[i..end].join(" ")).len() >= name.len());
+        match run {
+            Some(end) if stems(&words[i..end].join(" ")) == name => i = end,
+            _ => { kept.push(words[i]); i += 1; }
+        }
+    }
+    let kept = kept.join(" ");
+    if stems(&kept).len() >= 2 { kept } else { query }
+}
+
+/// What "More like this" searches for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SimilarBy {
+    #[default]
+    Title,
+    Tags,
+}
+
+/// Different words taken from a video's tags; fewer is too broad ("science physics plane").
+const TAG_WORDS: usize = 7;
+/// Tag words that say nothing about the subject, besides `FILLER`.
+const TAG_FILLER: &[&str] = &[
+    "a", "an", "of", "to", "in", "on", "is", "my", "new", "full", "official", "funny", "viral", "trending", "youtube", "vlog",
+    "tutorial", "lesson", "usa", "hd", "uhd", "4k", "8k", "1080p", "720p", "60fps", "fps", "resolution",
+];
+
+/// The search for "More like this" by tags: the first few different words of the uploader's tags.
+/// Leaves out the creator's name, words that fit any video, years, and tags that are the video's
+/// own name (three or more words standing in its title), which would mostly find copies of it.
+/// `None` when the tags say too little.
+pub fn tags_query(tags: &[String], title: &str, channel: Option<&str>) -> Option<String> {
+    let squash = |text: &str| stems(text).concat();
+    let name = squash(&creator(channel.unwrap_or("")));
+    let title = stems(title);
+    let mut seen = HashSet::new();
+    let mut words = Vec::new();
+    for tag in tags {
+        let tag = query_from_title(tag);
+        let (tag_words, squashed) = (stems(&tag), squash(&tag));
+        // Both ways, as in "veritasium channel" and "blender" for "Blender Studio".
+        let is_creator = !name.is_empty() && (squashed.contains(&name) || name.contains(&squashed));
+        let is_title = tag_words.len() >= 3 && title.windows(tag_words.len()).any(|w| w == tag_words);
+        if tag_words.is_empty() || is_creator || is_title {
+            continue;
+        }
+        for word in tag.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+            let word = word.to_lowercase();
+            let year = word.len() == 4 && (word.starts_with("19") || word.starts_with("20")) && word.bytes().all(|b| b.is_ascii_digit());
+            if year || FILLER.contains(&word.as_str()) || TAG_FILLER.contains(&word.as_str()) || words.len() == TAG_WORDS {
+                continue;
+            }
+            if seen.insert(squash(&word)) {
+                words.push(word);
+            }
+        }
+    }
+    (words.len() >= 2).then(|| words.join(" "))
+}
+
+/// A channel name for comparing: lowercase, and YouTube's automatic "Name - Topic" music channels
+/// count as "Name".
+fn creator(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    name.strip_suffix(" - topic").unwrap_or(&name).trim().to_string()
+}
+
+/// Keeps only videos that are surely by someone else than `source`'s creator: another channel id
+/// and another name. Videos that do not say who made them are dropped too.
+pub fn by_others(source: &Video, videos: Vec<Video>) -> Vec<Video> {
+    let name = |v: &Video| v.channel.as_deref().map(creator).filter(|n| !n.is_empty());
+    let source_name = name(source);
+    let mut seen = HashSet::from([source.id.clone()]);
+    videos
+        .into_iter()
+        .filter(|v| {
+            let comparable = (v.channel_id.is_some() && source.channel_id.is_some()) || (v.channel.is_some() && source_name.is_some());
+            let same_id = v.channel_id.is_some() && v.channel_id == source.channel_id;
+            let same_name = source_name.is_some() && name(v) == source_name;
+            comparable && !same_id && !same_name && seen.insert(v.id.clone())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,6 +707,56 @@ mod tests {
         let young = popularity(Some(15_000), Some(NOW - 60 * day), NOW);
         let old = popularity(Some(400_000), Some(NOW - 5 * 365 * day), NOW);
         assert!(young > old);
+    }
+
+    #[test]
+    fn more_like_this_never_lists_the_same_creator() {
+        let from = |id: &str, channel_id: Option<&str>, channel: Option<&str>| {
+            let mut v = video(id, None);
+            v.channel_id = channel_id.map(Into::into);
+            v.channel = channel.map(Into::into);
+            v
+        };
+        let found = || vec![
+            from("source00000", Some("UCa"), Some("Kari")),
+            from("sameid00000", Some("UCa"), Some("Renamed")),
+            from("samename000", Some("UCb"), Some("KARI ")),
+            from("topic000000", Some("UCc"), Some("Kari - Topic")),
+            from("unknown0000", None, None),
+            from("other000000", Some("UCd"), Some("Karin")),
+            from("other000000", Some("UCd"), Some("Karin")),
+        ];
+        assert_eq!(ids(&by_others(&from("source00000", Some("UCa"), Some("Kari")), found())), ["other000000"]);
+        // Only a name is known, as in some listings.
+        let kept = by_others(&from("source00000", None, Some("Kari")), found());
+        assert_eq!(ids(&kept), ["sameid00000", "other000000"]);
+    }
+
+    #[test]
+    fn more_like_this_searches_without_the_creators_name() {
+        let query = |title, channel| similar_query(title, Some(channel));
+        assert_eq!(query("Clock Battery Removal [4K] | Retro Or Bust!", "Retro or Bust!"), "Clock Battery Removal");
+        assert_eq!(query("Kainbeats - winter drive", "kainbeats"), "- winter drive");
+        assert_eq!(query("Kari restores an Amiga", "Kari - Topic"), "restores an Amiga");
+        assert_eq!(query("Ambient Music", "Ambient"), "Ambient Music");
+        assert_eq!(similar_query("Amiga repair", None), "Amiga repair");
+    }
+
+    #[test]
+    fn more_like_this_by_tags_skips_the_creator_the_video_itself_and_empty_words() {
+        let query = |tags: &[&str], title, channel| {
+            tags_query(&tags.iter().map(|t| t.to_string()).collect::<Vec<_>>(), title, Some(channel))
+        };
+        assert_eq!(
+            query(&["veritasium", "science", "physics", "plane", "Planes", "nighthawk", "stealth", "f-117", "radar"], "Stealth is weird", "Veritasium").as_deref(),
+            Some("science physics plane nighthawk stealth f 117")
+        );
+        assert_eq!(
+            query(&["blender", "animation", "4K", "2019", "Big Buck Bunny (Film)", "Short Film (Film Genre)"], "Big Buck Bunny 60fps 4K", "Blender").as_deref(),
+            Some("animation film")
+        );
+        assert_eq!(query(&[], "Title", "Kari"), None);
+        assert_eq!(query(&["kari", "how to", "amiga"], "Title", "Kari"), None);
     }
 
     #[test]

@@ -76,6 +76,7 @@ pub fn router(state: AppState) -> Router {
         .route("/search", get(search))
         .route("/channel/{id}", get(channel))
         .route("/video/{id}/channel", get(video_channel))
+        .route("/video/{id}/similar", get(similar))
         .route("/thumb/{id}", get(thumb))
         .route("/version", get(version))
         .merge(crate::twitch::routes())
@@ -194,7 +195,7 @@ async fn video_channel(Path(id): Path<String>) -> Result<Json<serde_json::Value>
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid video id"));
     }
     match ytdlp::video_info(&id).await {
-        Ok((_, Some(channel_id), channel)) if ytdlp::is_channel_id(&channel_id) => {
+        Ok(ytdlp::VideoInfo { channel_id: Some(channel_id), channel, .. }) if ytdlp::is_channel_id(&channel_id) => {
             Ok(Json(serde_json::json!({ "channel_id": channel_id, "channel": channel })))
         }
         Ok(_) => Err(ApiError::new(StatusCode::NOT_FOUND, "this video has no channel")),
@@ -203,6 +204,42 @@ async fn video_channel(Path(id): Path<String>) -> Result<Json<serde_json::Value>
             Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not look up the channel, try again"))
         }
     }
+}
+
+#[derive(Deserialize)]
+struct SimilarQuery {
+    #[serde(default)]
+    by: crate::discover::SimilarBy,
+    #[serde(default)]
+    refresh: bool,
+}
+
+/// Videos like this one from other creators (**M** on the keyboard).
+async fn similar(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<SimilarQuery>,
+) -> Result<Response, ApiError> {
+    if !ytdlp::is_video_id(&id) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid video id"));
+    }
+    let (account, guest) = {
+        let _transition = state.transition.lock().await;
+        let account = state.profiles.active().await.map_err(internal)?;
+        let guest = state.profiles.account("guest").await.map_err(internal)?.ok_or_else(|| internal(anyhow::anyhow!("guest profile missing")))?;
+        (account, guest)
+    };
+    let mut videos = state
+        .feeds
+        .similar(&account.profile.id, &guest, &id, query.by, query.refresh)
+        .await
+        .map_err(|err| {
+            tracing::error!("videos like {id} failed: {err:#}");
+            ApiError::new(StatusCode::BAD_GATEWAY, "could not find similar videos, try again")
+        })?;
+    annotate(&state, &account.profile.id, &mut videos).await;
+    // The search is cached under Guest.
+    Ok(stale_marker(state.feeds.served_stale("guest"), videos))
 }
 
 async fn channel(

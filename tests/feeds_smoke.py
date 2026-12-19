@@ -33,6 +33,13 @@ import json,os,pathlib,sys
 root=pathlib.Path(os.environ['CT_TEST_ROOT']); args=sys.argv[1:]
 with (root/'calls.jsonl').open('a') as log: log.write(json.dumps({'tool':'yt-dlp','args':args})+'\\n')
 if (root/'fail-feed').exists() and '/feed/' in args[-1]: sys.exit(1)
+if '/watch?v=' in args[-1] and '--mark-watched' not in args:
+    print(json.dumps({'id':'aqz-KE-bpKQ','title':'Account fixture','channel':'Fixture','tags':['Fixture','stealth','radar']})); sys.exit()
+if args[-1].startswith('ytsearch50:'):
+    print(json.dumps({'entries':[
+        {'id':'aqz-KE-bpKQ','title':'Itself','duration':600,'channel':'Fixture'},
+        {'id':'samecreator','title':'Same creator','duration':600,'channel':'Fixture'},
+        {'id':'othercreato','title':'Other creator','duration':600,'channel':'Someone else'}]})); sys.exit()
 print(json.dumps({'entries':[{'id':'aqz-KE-bpKQ','title':'Account fixture','duration':600,'channel':'Fixture'}]}))
 ''')
         extractor.chmod(0o700)
@@ -130,6 +137,21 @@ print(json.dumps({'entries':[{'id':'aqz-KE-bpKQ','title':'Account fixture','dura
                 assert request("check")[1]["history"]["ok"] is False
                 assert request("feed/recommended?refresh=true")[0] == 502
                 (root / "fail-feed").unlink()
+
+                # More like this: searched by title without account cookies, never the same creator, cached.
+                assert request("video/bad/similar")[0] == 400
+                for _ in range(2):
+                    assert [v["id"] for v in request(f"video/{VIDEO}/similar")[1]] == ["othercreato"]
+                searches = [c["args"] for c in calls() if c["args"][-1].startswith("ytsearch50:")]
+                assert len(searches) == 1 and searches[0][-1] == "ytsearch50:Account fixture", searches
+                assert "--cookies-from-browser" not in searches[0]
+                # By tags: one lookup for the tags, then remembered.
+                lookups = lambda: len([c for c in calls() if "/watch?v=" in c["args"][-1]])
+                before = lookups()
+                for _ in range(2):
+                    assert [v["id"] for v in request(f"video/{VIDEO}/similar?by=tags")[1]] == ["othercreato"]
+                assert calls()[-1]["args"][-1] == "ytsearch50:stealth radar" and lookups() == before + 1, calls()[-2:]
+                assert request(f"video/{VIDEO}/similar?by=title")[0] == 200 and lookups() == before + 1
 
                 # The queue: validated, no duplicates, one per profile.
                 assert request("queue", {"id": "bad"})[0] == 400

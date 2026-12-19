@@ -78,6 +78,10 @@ Automated checks use simulated accounts and watched-history requests. Checked wi
 - **Hidden:** videos you started or finished, videos you pressed **X** on (which also lowers other videos from that channel), and anything matching an exclusion. An exclusion matches whole words in the title or channel name, singular or plural, and a single word of 4+ letters also matches inside a channel name (`kids` hides "kidstv123"). A few topics also hide related words (`kids`: children, cartoon, sing along…; `music`: song, lyrics, remix, phonk, lofi…, see `RELATED` in `src/discover.rs`).
 - **Cards** say why they were suggested ("Because: …"). **W** marks the focused video watched (or clears the mark); it stays local and is not sent to YouTube. The **History** button on the screen opens CouchTube's own history for the profile (not YouTube's). The Search and Profiles hints are hidden here; `/` and `p` still work.
 
+## More like this
+
+**M** on any video opens a screen with similar videos, never by the same creator. The two buttons at the top choose the search: **By title** (the default) uses the video's title without bracketed parts and the creator's name; **By tags** uses up to seven different words from the tags the uploader gave the video, without the creator's name, the video's own name and words that fit any video. Tags need one extra lookup the first time (a few seconds, remembered for a week), and some videos have none. Both drop every result from the same channel, from a channel with the same name (including "Name - Topic"), or with no known channel. The search runs as Guest, like For You, so it does not touch the account. **M** works there too, **U** searches again and Esc goes back.
+
 ## Subtitles and YouTube TV
 
 - **Subtitles**: **Subtitles** in the Home menu toggles the profile's subtitles between Off and English. In the CouchTube window the player starts with that language's captions; in mpv, yt-dlp fetches it (manual subtitles first, else automatic captions) and **C** cycles the tracks. In the CouchTube window **C** switches them on and off. Off by default.
@@ -93,6 +97,7 @@ Turning the TV off and the phone remote work in every mode; see the main [README
 | Enter | Play / select |
 | `/` | Search |
 | `c` | Open the selected video's channel |
+| `m` | **More like this**: a new screen with similar videos from other creators |
 | Esc / Backspace | Back |
 | Home | Go to the home screen |
 | `p` | Profile picker (while browsing) |
@@ -127,6 +132,7 @@ These are YouTube mode's endpoints. The ones shared by all modes (status, stop, 
 | PUT | `/api/profiles/<id>/subtitles` | Body `{language}` (`en`, `pt-BR`, …; `null` = off); saved per profile and used for every video |
 | GET | `/api/profiles/<id>/status` | `{state, message}`; `?check=true` starts a login check |
 | POST | `/api/system/youtube-tv` | Opens youtube.com/tv in a Firefox window as the active profile (409 while a Firefox window for it is open) |
+| GET | `/api/video/<id>/similar` | Similar videos by other creators; `?by=title` (default) or `tags`, `?refresh=true` searches again |
 | GET | `/api/check` | Diagnostics for the active profile: whether history loads and whether a sample of its videos and thumbnails are available |
 | GET | `/api/feed/<kind>` | Video list: `foryou`, `continue`, `local` (CouchTube's own history), `recommended`, `subscriptions`, `history`, `watchlater`, `liked`; `?refresh=true` bypasses the feed cache; an expired list is returned at once with the header `x-cache: stale` while it refreshes in the background (the frontend asks again after about 6 s); every list carries the profile's `completed` / `resume_position` |
 | GET/POST | `/api/seeds` | For You seeds `[{id, kind, value, label}]` (`theme`, `video`, `channel`, `exclude`); POST `{kind, value, label?}` adds one and returns the list |

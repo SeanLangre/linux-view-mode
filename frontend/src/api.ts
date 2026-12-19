@@ -86,6 +86,10 @@ export const MAX_PAGES = 10
 /** The channel of a video whose listing did not include it. */
 export const videoChannel = (id: string) =>
   get<{ channel_id: string; channel: string | null }>(`/api/video/${encodeURIComponent(id)}/channel`)
+/** "More like this": similar videos, never by the same creator. The backend keeps the list, so it is not cached here. */
+export type SimilarBy = 'title' | 'tags'
+export const similar = (id: string, by: SimilarBy, refresh = false) =>
+  playback<Video[]>(`video/${encodeURIComponent(id)}/similar?by=${by}${refresh ? '&refresh=true' : ''}`)
 export const channel = (id: string, page = 0, refresh = false) =>
   get<Channel>(`/api/channel/${encodeURIComponent(id)}?page=${page}`, refresh)
 

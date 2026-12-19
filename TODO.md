@@ -45,6 +45,11 @@ Everything below was built on 2026-11-08/09 and is **uncommitted**. Suggested co
 - [ ] **W** marks a video watched (badge appears, it leaves For You) and clears it again; the **History** button opens CouchTube's own history
 - [ ] Tune scoring (weights in `src/discover.rs`) after a week of real use
 
+## More like this (built 2026-12-19, not seen on the TV)
+
+- [ ] **M** on a video opens "More like …" with similar videos, none by the same creator; Esc returns to the same card
+- [ ] **By title** / **By tags** at the top switch the search; a video without tags says so
+
 ## Twitch mode, step 1 (implemented 2026-11-08, see [`docs/README-twitch.md`](docs/README-twitch.md); endpoints tried with curl, not seen on screen)
 
 - [ ] First screen shows **YouTube** and **Twitch**; the last used one is highlighted and Enter picks it; ← → move

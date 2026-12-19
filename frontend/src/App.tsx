@@ -9,6 +9,7 @@ type Screen =
   | { kind: 'home' }
   | { kind: 'search'; query: string }
   | { kind: 'channel'; id: string; name: string | null }
+  | { kind: 'similar'; id: string; title: string; by: api.SimilarBy }
   | { kind: 'feed'; feed: api.FeedKind }
   | { kind: 'queue' }
   | { kind: 'foryou' }
@@ -178,8 +179,11 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
       case 'feed':
       case 'channel':
         return data.rows
+      case 'similar':
+        return [{ kind: 'menu', items: (['title', 'tags'] as const).map((by) =>
+          ({ label: `${screen.by === by ? '✓ ' : ''}By ${by}`, action: `by-${by}` })) }, ...data.rows]
     }
-  }, [screen.kind, recent, data.rows, hasAccount, subtitles, cec, remote, seeds])
+  }, [screen, recent, data.rows, hasAccount, subtitles, cec, remote, seeds])
 
   const specs: RowSpec[] = rows.map((row) => ({
     length: rowLength(row),
@@ -344,6 +348,13 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
     push({ kind: 'channel', id, name })
   }
 
+  /** "More like this": similar videos from other creators, on their own screen. */
+  function openSimilar() {
+    const video = focusedVideo()
+    // Focus aims at the first result, below the title/tags choice.
+    if (video) push({ kind: 'similar', id: video.id, title: video.title, by: 'title' }, { ...START, row: 1 })
+  }
+
   function notify(message: string) {
     setFeedback(message)
     window.clearTimeout(feedbackTimer.current)
@@ -379,6 +390,7 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
         else if (action === 'remote') push({ kind: 'remote' })
         else if (action === 'service') onService()
         else if (action?.startsWith('remote-')) void remoteAction(action)
+        else if (screen.kind === 'similar') replaceTop({ ...screen, by: action === 'by-tags' ? 'tags' : 'title' }, focus)
         else if (action === 'youtube-tv') void api.youtubeTv().then(() => notify('YouTube TV is opening. Close its window (Alt+F4) to come back.'), (err: Error) => notify(err.message))
         else if (action === 'tv-off') void api.tvPower(false).then(() => notify('Turning the TV off…'), (err: Error) => notify(err.message))
         else if (action === 'subtitles') {
@@ -408,7 +420,7 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
         else if (e.key === 'Escape' || e.key === 'Backspace') {
           e.preventDefault()
           if (!starting) void stopVideo()
-        } else if (ARROWS[e.key] || ['Enter', '/', 'Home', 'c', 's', 'x', 'w'].includes(e.key)) {
+        } else if (ARROWS[e.key] || ['Enter', '/', 'Home', 'c', 'm', 's', 'x', 'w'].includes(e.key)) {
           e.preventDefault()
         }
         return
@@ -479,6 +491,9 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
         case 'c':
           void openChannel()
           break
+        case 'm':
+          openSimilar()
+          break
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -521,6 +536,7 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
       {screen.kind === 'queue' && <h1 className="page-title">Up next</h1>}
       {screen.kind === 'foryou' && <h1 className="page-title">For You</h1>}
       {screen.kind === 'remote' && <h1 className="page-title">Phone remote</h1>}
+      {screen.kind === 'similar' && <h1 className="page-title">More like “{screen.title}”</h1>}
       {screen.kind === 'channel' && <h1 className="page-title">{screen.name ?? 'Channel'}</h1>}
 
       {rows.map((row, r) => (
@@ -558,6 +574,7 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
         <p className="status">{screen.kind === 'home' ? 'Search for a video, or sign in to load your recommendations and subscriptions.'
           : screen.kind === 'foryou' ? 'Type a theme, paste a video link, or press S on any video to seed its channel. Type “not music” to hide a topic.'
           : screen.kind === 'queue' ? 'Your queue is empty. Press A on a video to add it.'
+          : screen.kind === 'similar' ? (screen.by === 'tags' ? 'Nothing found: this video may have no useful tags. Try By title.' : 'No similar videos from other creators were found. Try By tags.')
           : screen.kind === 'feed' ? 'No videos here. Account feeds need a signed-in profile; press U to refresh.' : ''}</p>
       )}
       {data.error && (
@@ -578,6 +595,7 @@ export default function App({ profile, onSwitch, onService }: { profile: api.Pro
         <span><kbd>Enter</kbd>{videoRowFocused ? 'Play' : 'Select'}</span>
         {videoRowFocused && <span><kbd>A</kbd>Queue</span>}
         {videoRowFocused && <span><kbd>C</kbd>Channel</span>}
+        {videoRowFocused && <span><kbd>M</kbd>Similar</span>}
         {videoRowFocused && <span><kbd>S</kbd>Seed channel</span>}
         {videoRowFocused && <span><kbd>W</kbd>Watched</span>}
         {videoRowFocused && screen.kind === 'foryou' && <span><kbd>X</kbd>Not interested</span>}
@@ -862,6 +880,8 @@ function loadRows(screen: Screen, refresh: boolean): Promise<Row[]> | null {
     }
     case 'queue':
       return api.queue().then((videos) => gridRows(videos))
+    case 'similar':
+      return api.similar(screen.id, screen.by, refresh).then((videos) => gridRows(videos))
     case 'search':
       if (!screen.query) return null
       return api.search(screen.query, refresh).then((videos) => gridRows(videos, `Results for “${screen.query}”`))
@@ -908,6 +928,7 @@ function screenKey(screen: Screen): string {
     case 'foryou': return 'foryou'
     case 'remote': return 'remote'
     case 'feed': return `feed:${screen.feed}`
+    case 'similar': return `similar:${screen.by}:${screen.id}`
     case 'channel':
       return `channel:${screen.id}`
   }
@@ -923,6 +944,7 @@ function crumb(screen: Screen): string {
     case 'foryou': return 'For You'
     case 'remote': return 'Phone remote'
     case 'feed': return FEED_NAMES[screen.feed]
+    case 'similar': return 'More like this'
     case 'channel':
       return 'Channel'
   }

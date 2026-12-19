@@ -6,7 +6,7 @@
 //! are saved on disk by `Thumbs`.
 use crate::{
     db::Database,
-    discover,
+    discover::{self, SimilarBy},
     profiles::Account,
     thumbs::Thumbs,
     ytdlp::{self, Channel, Video},
@@ -28,6 +28,16 @@ const FORYOU_FRESH: u32 = 1800;
 
 /// How long after an old copy was shown the screen is told to ask again (see `served_stale`).
 const STALE_WINDOW: Duration = Duration::from_secs(30);
+
+/// What "More like this" remembers about the video it starts from.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SimilarSource {
+    #[serde(flatten)]
+    video: Video,
+    /// `None` until they have been looked up.
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+}
 
 /// The database, the picture store, the background refreshes in flight (`profile\nkey`) and when
 /// each profile was last shown an old copy.
@@ -193,6 +203,43 @@ impl Feeds {
         self.1.prefetch(&videos);
         Ok(videos)
     }
+    /// "More like this": a search for the video's title or tags, without videos by the same creator.
+    /// Like For You it runs as `guest`, so it never touches the account. The search has its own
+    /// cache; what we learned about the video itself is remembered per profile for a week.
+    /// The list is empty when the video has no usable tags.
+    pub async fn similar(&self, profile_id: &str, guest: &Account, id: &str, by: SimilarBy, refresh: bool) -> Result<Vec<Video>> {
+        let key = format!("similar:{id}");
+        let mut source: SimilarSource = match self.0.cache_get(profile_id, &key).await? {
+            Some(json) => serde_json::from_str(&json)?,
+            None => SimilarSource { video: self.0.video(profile_id, id).await?, tags: None },
+        };
+        // Some listings do not name the channel, and an unlisted video has no title either. No listing has tags.
+        let video = &mut source.video;
+        if video.title == Video::placeholder(id).title
+            || (video.channel_id.is_none() && video.channel.is_none())
+            || (by == SimilarBy::Tags && source.tags.is_none())
+        {
+            let _request = guest.gate.lock().await;
+            let info = ytdlp::video_info(id).await?;
+            video.title = info.title;
+            video.channel_id = info.channel_id.or(video.channel_id.take());
+            video.channel = info.channel.or(video.channel.take());
+            source.tags = Some(info.tags);
+        }
+        let (title, channel) = (&source.video.title, source.video.channel.as_deref());
+        let query = match by {
+            SimilarBy::Title => Some(discover::similar_query(title, channel)),
+            SimilarBy::Tags => discover::tags_query(source.tags.as_deref().unwrap_or_default(), title, channel),
+        };
+        let videos = match query.and_then(|query| ytdlp::clean_query(&query)) {
+            Some(query) => discover::by_others(&source.video, self.search(guest, &query, discover::SIMILAR_LIMIT, refresh).await?),
+            None => vec![],
+        };
+        // Also saves the videos under this profile, so the queue and the player know their titles.
+        self.0.cache_put(profile_id, &key, serde_json::to_string(&source)?, 7 * 86_400, videos.clone()).await?;
+        Ok(videos)
+    }
+
     /// Cache key of a profile's ranked "For You" list.
     pub const FORYOU_KEY: &'static str = "foryou:all";
 
@@ -271,7 +318,7 @@ impl Feeds {
                     ytdlp::video_info(&seed.value).await
                 };
                 match info {
-                    Ok((title, _, _)) => {
+                    Ok(ytdlp::VideoInfo { title, .. }) => {
                         self.0.set_seed_label(profile_id, seed.id, &title).await?;
                         title
                     }
