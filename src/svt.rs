@@ -32,6 +32,10 @@ const TTL_PAGES: Duration = Duration::from_secs(600);
 const TTL_LIVE: Duration = Duration::from_secs(60);
 /// Cards per row on the start and category pages.
 const ROW_SIZE: u32 = 24;
+/// Where this box is, and SVT's local news programme for it (Lokala Nyheter Väst). SVT keeps a
+/// region only for signed-in accounts, so it is set here; other regions' ids: search "Lokala nyheter".
+const LOCATION: &str = "Göteborg";
+const LOCAL_NEWS: &str = "eoVPLV6";
 
 const TEASER: &str = "heading subHeading durationFormatted liveNow images{wide{id changed}} item{ __typename id videoSvtId name }";
 const START: &str = "query{ startForSvtPlay { selections { id name selectionType items(maxSize:ROWS){ TEASER } } } }";
@@ -168,6 +172,12 @@ impl Svt {
         let description = [text(item, "longDescription"), text(item, "shortDescription")].into_iter().find(|d| !d.is_empty()).unwrap_or_default();
         let sections = list(&item["associatedContent"]).iter().filter_map(section).collect();
         Ok(Some(Screen { title: text(item, "name"), description, sections }))
+    }
+
+    /// The newest local news broadcasts for `LOCATION`, as one row.
+    async fn local_news(&self, refresh: bool) -> Result<Option<Section>> {
+        let data = self.query(TITLE, json!({ "id": LOCAL_NEWS }), TTL_PAGES, refresh).await?;
+        Ok(list(&data["listables"]).first().and_then(local_news))
     }
 
     pub async fn categories(&self, refresh: bool) -> Result<Screen> {
@@ -317,6 +327,21 @@ fn section(selection: &Value) -> Option<Section> {
     (!cards.is_empty()).then(|| Section { id: text(selection, "id"), title: text(selection, "name"), cards })
 }
 
+/// Broadcasts are only named by their time ("Igår 19:55"), so the programme's name becomes the
+/// title (it must still make sense in Continue watching) and the time goes below it.
+fn local_news(programme: &Value) -> Option<Section> {
+    let name = text(programme, "name");
+    let cards: Vec<Card> = list(&programme["associatedContent"])
+        .iter()
+        .filter(|s| text(s, "id").starts_with("productionPeriod-"))
+        .flat_map(|s| list(&s["items"]))
+        .filter_map(card)
+        .take(ROW_SIZE as usize)
+        .map(|c| Card { meta: c.title, title: name.clone(), ..c })
+        .collect();
+    (!cards.is_empty()).then(|| Section { id: "local-news".into(), title: format!("Local news · {LOCATION}"), cards })
+}
+
 /// A teaser becomes a card: programmes and series open their page, everything else plays.
 fn card(teaser: &Value) -> Option<Card> {
     let item = &teaser["item"];
@@ -390,10 +415,16 @@ async fn with_progress(state: &AppState, mut screen: Screen) -> Result<Json<Scre
     Ok(Json(screen))
 }
 
-/// The start page, with **Continue watching** (kept on this box) as the first row.
+/// The start page, with **Continue watching** (kept on this box) and the local news as the first rows.
 async fn start(State(state): State<AppState>, query: Result<Query<Refresh>, QueryRejection>) -> Result<Json<Screen>, ApiError> {
     let refresh = params(query)?.refresh;
     let mut screen = state.svt.start(refresh).await.map_err(upstream)?;
+    // Home still opens without the local news.
+    match state.svt.local_news(refresh).await {
+        Ok(Some(news)) => screen.sections.insert(0, news),
+        Ok(None) => tracing::warn!("SVT has no local news for {LOCATION} (programme {LOCAL_NEWS})"),
+        Err(err) => tracing::warn!("could not load SVT's local news: {err:#}"),
+    }
     let continuing = state.profiles.db.svt_continue().await.map_err(internal)?;
     if !continuing.is_empty() {
         let cards = continuing
@@ -524,6 +555,20 @@ mod tests {
         assert!(super::card(&json!({"item": {"__typename": "Playlist", "id": "abc"}})).is_none());
         assert!(super::card(&json!({"item": {"__typename": "Single", "videoSvtId": "../x"}})).is_none());
         assert!(super::card(&json!(null)).is_none());
+    }
+
+    #[test]
+    fn local_news_is_named_by_programme_and_skips_extras() {
+        let episode = |id: &str, time: &str| json!({"heading": time, "subHeading": "4 min", "item": {"__typename": "Episode", "videoSvtId": id}});
+        let row = local_news(&json!({"name": "Lokala Nyheter Väst", "associatedContent": [
+            {"id": "productionPeriod-eoVPLV6-2027", "items": [episode("aaa1", "Idag 07:07")]},
+            {"id": "clips-eoVPLV6", "items": [episode("ccc1", "Klipp")]},
+            {"id": "productionPeriod-eoVPLV6-2026", "items": [episode("bbb1", "Igår 19:55")]}
+        ]})).unwrap();
+        assert_eq!(row.title, "Local news · Göteborg");
+        let cards: Vec<_> = row.cards.iter().map(|c| (c.id.as_str(), c.title.as_str(), c.meta.as_str())).collect();
+        assert_eq!(cards, [("aaa1", "Lokala Nyheter Väst", "Idag 07:07"), ("bbb1", "Lokala Nyheter Väst", "Igår 19:55")]);
+        assert!(local_news(&json!({"name": "x", "associatedContent": []})).is_none());
     }
 
     #[test]
