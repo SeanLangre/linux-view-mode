@@ -23,6 +23,7 @@ mod player;
 mod profiles;
 mod remote;
 mod svt;
+mod tvp;
 mod thumbs;
 mod twitch;
 mod twitch_adblock;
@@ -150,6 +151,7 @@ async fn main() -> Result<()> {
         transition: Default::default(),
         twitch: twitch::Source::from_env(),
         svt: svt::Svt::from_env(),
+        tvp: tvp::Tvp::from_env(),
         movies,
         twitch_adblock,
     };

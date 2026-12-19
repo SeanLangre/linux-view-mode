@@ -53,7 +53,7 @@ struct Launch {
     start: Option<f64>,
     firefox: Option<PathBuf>,
     subtitles: Option<String>,
-    /// Twitch or SVT Play: always their own browser page, and no mpv to fall back to.
+    /// Twitch, SVT Play or TVP: always their own browser page, and no mpv to fall back to.
     embedded: bool,
     /// Movies mode: a local file, always played by mpv, with the title to show.
     file: Option<(PathBuf, String)>,
@@ -160,6 +160,17 @@ fn svt_error(code: i64) -> String {
         -8 => "SVT Play does not know this programme.".into(),
         -3 => "SVT Play did not start playing. Check the network and try again.".into(),
         _ => "SVT Play could not play this. Try again.".into(),
+    }
+}
+
+/// The message for a TVP channel that gave up; the same page and codes as SVT Play.
+fn tvp_error(code: i64) -> String {
+    match code {
+        -4 => "TVP only shows this channel in Poland right now.".into(),
+        -5 => "This browser cannot play TVP's video format.".into(),
+        -7 => "TVP has no stream for this channel right now.".into(),
+        -3 => "TVP did not start playing. Check the network and try again.".into(),
+        _ => "TVP could not play this. Try again.".into(),
     }
 }
 
@@ -280,6 +291,13 @@ impl Player {
             bail!("invalid SVT channel");
         }
         self.start_embedded(format!("svt:live:{channel}"), |sequence| format!("/svt.html?c={channel}&s={sequence}")).await
+    }
+    /// Plays a TVP live channel on SVT Play's player page. Its id is `tvp:live:<channel>`.
+    pub async fn play_tvp_channel(&self, channel: &str) -> Result<u64> {
+        if !crate::tvp::is_channel(channel) {
+            bail!("invalid TVP channel");
+        }
+        self.start_embedded(format!("tvp:live:{channel}"), |sequence| format!("/svt.html?tvp={channel}&s={sequence}")).await
     }
     /// Plays a local file (Movies mode) in mpv, whatever `COUCHTUBE_PLAYER` says: the browser
     /// cannot decode most of what is on disk (HEVC, DTS, AC-3). Its id is `movies:<item id>`.
@@ -522,7 +540,7 @@ impl Inner {
         }
     }
 
-    /// A Twitch or SVT Play session: the page plays the stream and reports like the YouTube page does.
+    /// A Twitch, SVT Play or TVP session: the page plays the stream and reports like the YouTube page does.
     fn launch_embedded_page(&self, id: String, page: String, sequence: u64, launch: &Launch) -> Running {
         Running {
             child: None,
@@ -563,9 +581,13 @@ impl Inner {
             running.finish().await;
             if let Outcome::Error(code) = outcome {
                 if running.launch.embedded {
-                    // There is no mpv fallback for Twitch or SVT Play: say what went wrong and stop.
+                    // There is no mpv fallback for Twitch, SVT Play or TVP: say what went wrong and stop.
                     tracing::warn!(stream=%running.id, code, "the embedded player could not play this stream");
-                    self.error = Some(if running.id.starts_with("svt:") { svt_error(code) } else { twitch_error(&running.id, code) });
+                    self.error = Some(match running.id.split(':').next() {
+                        Some("svt") => svt_error(code),
+                        Some("tvp") => tvp_error(code),
+                        _ => twitch_error(&running.id, code),
+                    });
                     self.ended.push_back(Ended { status: running.status(), reason: EndReason::Failed });
                     return Ok(());
                 }
@@ -935,6 +957,20 @@ mod tests {
         }
         for bad in ["svt1", "ch-a&b", "ch-"] {
             assert!(player.play_svt_channel(bad).await.is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tvp_channels_share_the_svt_page_and_have_their_own_messages() {
+        let player = Player::new("config/mpv".into()).unwrap();
+        let session = player.play_tvp_channel("399723").await.unwrap();
+        let status = player.status().await.unwrap();
+        assert_eq!(status.page, Some(format!("/svt.html?tvp=399723&s={session}")));
+        assert_eq!(status.id.as_deref(), Some("tvp:live:399723"));
+        player.web_report(WebReport { session, outcome: Some("error".into()), code: Some(-4), ..Default::default() }).await;
+        assert!(player.status().await.unwrap().error.unwrap().contains("Poland"));
+        for bad in ["", "399697", "399723&v=x"] {
+            assert!(player.play_tvp_channel(bad).await.is_err(), "{bad:?}");
         }
     }
 

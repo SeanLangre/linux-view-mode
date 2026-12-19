@@ -71,7 +71,7 @@ impl Source {
     }
 }
 
-pub const MODES: [&str; 5] = ["youtube", "twitch", "music", "svt", "movies"];
+pub const MODES: [&str; 6] = ["youtube", "twitch", "music", "svt", "tvp", "movies"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -299,7 +299,7 @@ async fn set_mode(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let Json(request) = body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "expected {mode} JSON"))?;
     if !MODES.contains(&request.mode.as_str()) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "mode must be youtube, twitch, music, svt or movies"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "mode must be youtube, twitch, music, svt, tvp or movies"));
     }
     let _transition = state.transition.lock().await;
     state.playback.stop().await.map_err(internal)?;

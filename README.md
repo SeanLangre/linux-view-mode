@@ -42,7 +42,7 @@ cargo run
 firefox --kiosk http://127.0.0.1:7878
 ```
 
-CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music**, **SVT Play** or **Movies** (the one used last is highlighted). YouTube, Twitch and Music each have their own **Who’s …?** screen and their own profiles, separate from the others; SVT Play and Movies have no profiles and open straight on their Home. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice, and switching stops whatever is playing.
+CouchTube opens on **What are we watching?**: choose **YouTube**, **Twitch**, **Music**, **TV** or **Movies** (the one used last is highlighted). **TV** opens a second choice: **SVT Play** or **TVP**; Esc there goes back. YouTube, Twitch and Music each have their own **Who’s …?** screen and their own profiles, separate from the others; SVT Play, TVP and Movies have no profiles and open straight on their Home. Esc on a profile screen, or **Switch service** in a mode's Home menu, returns to the choice (from SVT Play and TVP, to the TV choice), and switching stops whatever is playing.
 
 Firefox in kiosk mode has no window controls: close it with **Alt+F4**.
 
@@ -97,7 +97,7 @@ These endpoints are shared by all modes. Each mode's own endpoints are listed in
 | GET/PUT | `/api/remote` | Phone remote state `{enabled, devices, url, svg, code, confirmed}`; PUT `{enabled}` opens or closes its LAN port |
 | POST | `/api/remote/pair`, `/confirm`, `/reject` | Start a pairing link (10 minutes, one use), accept the phone's code `{code}`, or refuse it |
 | DELETE | `/api/remote/devices` | Forget every paired phone |
-| GET/PUT | `/api/mode` | GET `{mode}` (`youtube`, `twitch`, `music`, `svt`, `movies` or `null` before the first choice); PUT `{mode}` saves the choice and stops playback |
+| GET/PUT | `/api/mode` | GET `{mode}` (`youtube`, `twitch`, `music`, `svt`, `tvp`, `movies` or `null` before the first choice); PUT `{mode}` saves the choice and stops playback |
 | GET | `/api/health` | `{"status":"ok"}` |
 | GET | `/api/version` | `{version, commit}`: the package version and the git commit the build came from (`-dirty` if tracked files were modified, `unknown` outside a git checkout); shown bottom-right on the service and profile screens |
 | GET | `/api/thumb/<id>` | A YouTube thumbnail (11-character video id), saved in `<data>/thumbs/` on first request; only `i.ytimg.com` is contacted |
@@ -131,8 +131,8 @@ lua tests/sponsorblock_test.lua     # needs Lua; tests SponsorBlock without netw
 ## Project layout
 
 ```
-src/            Rust backend (main.rs, api.rs, ytdlp.rs, player.rs, playback.rs, profiles.rs, pairing.rs, remote.rs, cec.rs, feeds.rs, db.rs, discover.rs for For You, twitch.rs, gql.rs and helix.rs for Twitch mode, music*.rs and lyrics.rs for Music mode, svt.rs for SVT Play mode, movies*.rs for Movies mode)
-frontend/       React app (App.tsx, ModeGate.tsx, ProfileGate.tsx, TwitchGate.tsx, TwitchHome.tsx, MusicGate.tsx, MusicHome.tsx, SvtHome.tsx, MoviesHome.tsx, nav.ts, api.ts, styles.css); public/watch.html and twitch.html are the player pages, and svt.html with src/svtPlayer.ts is SVT Play's (built by Vite, as it bundles hls.js)
+src/            Rust backend (main.rs, api.rs, ytdlp.rs, player.rs, playback.rs, profiles.rs, pairing.rs, remote.rs, cec.rs, feeds.rs, db.rs, discover.rs for For You, twitch.rs, gql.rs and helix.rs for Twitch mode, music*.rs and lyrics.rs for Music mode, svt.rs for SVT Play mode, tvp.rs for TVP mode, movies*.rs for Movies mode)
+frontend/       React app (App.tsx, ModeGate.tsx, ProfileGate.tsx, TwitchGate.tsx, TwitchHome.tsx, MusicGate.tsx, MusicHome.tsx, SvtHome.tsx, TvpHome.tsx, MoviesHome.tsx, nav.ts, api.ts, styles.css); public/watch.html and twitch.html are the player pages, and svt.html with src/svtPlayer.ts is SVT Play's and TVP's (built by Vite, as it bundles hls.js)
 config/mpv/     Legacy mpv settings, keys, SponsorBlock script
 config/firefox/ Account preferences and extension policy
 docs/            Design notes, server setup, roadmap

@@ -1,4 +1,5 @@
-// The SVT Play player page (`/svt.html`): plays one SVT video or live channel with hls.js and
+// The SVT Play and TVP player page (`/svt.html`): plays one SVT video, or a live channel of either
+// (`?tvp=<id>` for TVP, whose streams come from `/api/tvp/video/<id>`), with hls.js and
 // mirrors what the YouTube page does. The backend gets position, duration and pause state from
 // here and sends back the same commands the phone remote and keyboard use. The streams come from
 // `/api/svt/video/<id>`, tried in the backend's order (H.264 first) until one plays.
@@ -9,10 +10,12 @@ type Playable = { title: string; live: boolean; duration: number | null; streams
 const params = new URLSearchParams(location.search)
 const videoId = /^[A-Za-z0-9_-]{3,40}$/.test(params.get('v') ?? '') ? params.get('v')! : ''
 const channel = /^ch-[a-z0-9-]{1,37}$/.test(params.get('c') ?? '') ? params.get('c')! : ''
+const tvp = /^[0-9]{1,12}$/.test(params.get('tvp') ?? '') ? params.get('tvp')! : ''
+const service = tvp ? 'TVP' : 'SVT Play'
 const startAt = Math.max(0, Math.floor(Number(params.get('t')) || 0))
 const session = Number(params.get('s'))
 
-// What the backend is told when the page gives up (see `svt_error` in src/player.rs).
+// What the backend is told when the page gives up (see `svt_error` and `tvp_error` in src/player.rs).
 const SCRIPT_FAILED = -1
 const NO_DECODER = -5
 const UNKNOWN = -8
@@ -20,12 +23,16 @@ const UNKNOWN = -8
 const video = document.getElementById('video') as HTMLVideoElement
 let hls: Hls | null = null
 let title = ''
-let live = Boolean(channel)
+let live = Boolean(channel || tvp)
 let ready = false
 let finished = false
 // Subtitles stay as you last left them (C), for programmes and live channels alike.
-const SUBTITLES_KEY = 'couchtube.svt.subtitles'
+const SUBTITLES_KEY = tvp ? 'couchtube.tvp.subtitles' : 'couchtube.svt.subtitles'
 let captions = localStorage.getItem(SUBTITLES_KEY) === 'on'
+// TVP's stream addresses expire after about three hours: a channel that breaks gets new ones.
+const RECONNECT_TRIES = 6
+const RECONNECT_WAIT_MS = 3000
+let reconnects = 0
 let osdTimer = 0
 let barTimer = 0
 
@@ -147,7 +154,7 @@ function toggleCaptions() {
   show(captions ? `Subtitles: ${track?.name || track?.lang || 'on'}` : 'Subtitles off', 1500)
 }
 
-/** Shows or hides subtitles as `captions` says; on means the full Swedish track, not the forced one. */
+/** Shows or hides subtitles as `captions` says; on means the full track, not the forced one. */
 function applyCaptions(player: Hls) {
   const tracks = player.subtitleTracks
   const index = Math.max(0, tracks.findIndex((t) => !t.forced))
@@ -183,16 +190,33 @@ document.addEventListener('keydown', (event) => {
   else if (key === 'i' && ready) { show(title, 4000, live); drawTimeline(); showBar(4000) }
 })
 
+/** Asks for the channel's streams again after it broke while playing. */
+function reconnect() {
+  hls?.destroy()
+  hls = null
+  if (++reconnects > RECONNECT_TRIES) { finish('error', SCRIPT_FAILED); return }
+  show('Reconnecting…', RECONNECT_WAIT_MS)
+  window.setTimeout(() => {
+    if (finished) return
+    fetch(`/api/tvp/video/${tvp}`).then((res) => res.ok ? res.json() as Promise<Playable> : Promise.reject(new Error(String(res.status))))
+      .then((playable) => attach(playable.streams, 0), reconnect)
+  }, RECONNECT_WAIT_MS)
+}
+
 /** Plays `streams[index]`; on a fatal error tries the next one. */
 function attach(streams: string[], index: number) {
   if (finished) return
-  if (index >= streams.length) { finish('error', NO_DECODER); return }
+  if (index >= streams.length) {
+    if (tvp && ready) reconnect()
+    else finish('error', NO_DECODER)
+    return
+  }
   hls?.destroy()
   let recovered = false
   const player = new Hls({
     startPosition: live ? -1 : startAt, enableWebVTT: true, renderTextTracksNatively: true,
-    // With subtitles on, hls.js picks the Swedish track itself as soon as the stream lists it.
-    ...(captions ? { subtitlePreference: { lang: 'sv', forced: false } } : {}),
+    // With subtitles on, hls.js picks the Swedish (TVP: Polish) track itself as soon as the stream lists it.
+    ...(captions ? { subtitlePreference: { lang: tvp ? 'pl' : 'sv', forced: false } } : {}),
   })
   hls = player
   player.subtitleDisplay = captions
@@ -202,7 +226,7 @@ function attach(streams: string[], index: number) {
     if (!data.fatal || hls !== player) return
     // One recovery for a decoding hiccup; anything else moves on to the next stream.
     if (data.type === ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; player.recoverMediaError(); return }
-    console.warn('SVT stream failed', data.details)
+    console.warn(`${service} stream failed`, data.details)
     attach(streams, index + 1)
   })
   player.loadSource(streams[index])
@@ -210,6 +234,7 @@ function attach(streams: string[], index: number) {
 }
 
 video.addEventListener('playing', () => {
+  reconnects = 0
   if (!ready) {
     ready = true
     wait(null)
@@ -219,11 +244,11 @@ video.addEventListener('playing', () => {
 video.addEventListener('ended', () => { if (!live) finish('eof') })
 
 async function begin() {
-  const id = videoId || channel
+  const id = videoId || channel || tvp
   if (!id || !Number.isFinite(session)) { finish('error', SCRIPT_FAILED); return }
   let playable: Playable
   try {
-    const res = await fetch(`/api/svt/video/${encodeURIComponent(id)}`)
+    const res = await fetch(`/api/${tvp ? 'tvp' : 'svt'}/video/${encodeURIComponent(id)}`)
     if (res.status === 404) { finish('error', UNKNOWN); return }
     if (!res.ok) throw new Error(String(res.status))
     playable = await res.json() as Playable
@@ -231,7 +256,7 @@ async function begin() {
   title = playable.title
   live = live || playable.live
   if (playable.streams.length === 0) {
-    wait(playable.error ?? 'SVT Play has no stream for this.')
+    wait(playable.error ?? `${service} has no stream for this.`)
     finish('error', playable.code ?? -7)
     return
   }

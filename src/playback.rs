@@ -169,6 +169,12 @@ impl Playback {
         self.player.play_svt_channel(channel).await?;
         Ok(())
     }
+    /// Watch a TVP live channel: nothing to resume either.
+    pub async fn play_tvp_channel(&self, channel: &str) -> Result<()> {
+        self.stop().await?;
+        self.player.play_tvp_channel(channel).await?;
+        Ok(())
+    }
     pub async fn stop(&self) -> Result<()> {
         let status = self.player.status().await?;
         self.save(&status, true, false).await?;

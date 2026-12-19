@@ -4,7 +4,7 @@ Status: **step 1 implemented (2026-12-11)**: browsing, search, live channels and
 
 ## What it does
 
-Choose **SVT Play** on the first screen. There are no SVT profiles: it opens straight on Home.
+Choose **TV** on the first screen, then **SVT Play**. There are no SVT profiles: it opens straight on Home.
 
 - **Home**: a menu (Live channels, Categories, Search, Switch service), then **Continue watching** (kept on this box), then **Local news · Göteborg** (the newest broadcasts of Lokala Nyheter Väst), then SVT's own rows (Vi rekommenderar, Nytt på Play, Populärt, …).
 - **Live channels**: SVT 1, SVT 2, SVT Barn, Kunskapskanalen and SVT 24, each with what is on now.

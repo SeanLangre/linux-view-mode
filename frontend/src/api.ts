@@ -163,7 +163,7 @@ export async function removeProfile(id: string) {
   if (!response.ok) throw new Error(body?.error ?? `request failed (${response.status})`)
 }
 
-export type Mode = 'youtube' | 'twitch' | 'music' | 'svt' | 'movies'
+export type Mode = 'youtube' | 'twitch' | 'music' | 'svt' | 'tvp' | 'movies'
 export const getMode = () => playback<{ mode: Mode | null }>('mode').then((r) => r.mode)
 export const setMode = (mode: Mode) =>
   fetch('/api/mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) })
@@ -412,6 +412,10 @@ export const svtSearch = (q: string, refresh = false) => playback<SvtScreen>(`sv
 /** Plays a video in the CouchTube window from its saved position (or `start`); the page comes from `playerStatus()`. */
 export const svtPlay = (card: SvtCard, start?: number) =>
   playback<{ status: string }>('svt/play', card.kind === 'channel' ? { channel: card.id } : { video: card.id, start, title: card.title, art: card.art })
+
+/** TVP: the live channels, in SVT Play's screen and card shapes (see `src/tvp.rs`). */
+export const tvpChannels = (refresh = false) => playback<SvtScreen>(`tvp/channels${svtQuery(refresh)}`)
+export const tvpPlay = (channel: string) => playback<{ status: string }>('tvp/play', { channel })
 
 /** Movies: one card (see `src/movies.rs`). `movie` and `episode` play; `series` opens its page. */
 export type MovieCard = {
