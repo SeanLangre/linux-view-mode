@@ -57,6 +57,8 @@ struct Launch {
     embedded: bool,
     /// Movies mode: a local file, always played by mpv, with the title to show.
     file: Option<(PathBuf, String)>,
+    /// Movies mode: seconds the subtitles are shifted by.
+    sub_delay: f64,
 }
 /// How the Firefox page says playback ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +89,9 @@ struct Details {
     duration: Option<f64>,
     paused: bool,
     eof: bool,
+    /// mpv only: the subtitle offset in seconds, and **G** (get subtitles) pressed in its window.
+    sub_delay: Option<f64>,
+    get_subs: bool,
     /// Firefox only: how the page ended playback, and commands waiting for its next report.
     outcome: Option<Outcome>,
     commands: Vec<Value>,
@@ -107,6 +112,7 @@ impl Running {
             position: details.position,
             duration: details.duration,
             paused: details.paused,
+            sub_delay: details.sub_delay,
             error: None,
         }
     }
@@ -168,6 +174,7 @@ pub struct Status {
     pub position: Option<f64>,
     pub duration: Option<f64>,
     pub paused: bool,
+    pub sub_delay: Option<f64>,
     pub error: Option<String>,
 }
 #[derive(Debug, PartialEq)]
@@ -224,6 +231,7 @@ impl Player {
             subtitles: subtitles.map(str::to_owned),
             embedded: false,
             file: None,
+            sub_delay: 0.0,
         };
         let sequence = inner.sequence + 1;
         let running = if inner.web {
@@ -276,8 +284,8 @@ impl Player {
     /// Plays a local file (Movies mode) in mpv, whatever `COUCHTUBE_PLAYER` says: the browser
     /// cannot decode most of what is on disk (HEVC, DTS, AC-3). Its id is `movies:<item id>`.
     /// `subtitles` is `off`, a language code, or `None` for the file's own default.
-    pub async fn play_file(&self, item: &str, path: &Path, start: Option<f64>, title: &str, subtitles: Option<&str>) -> Result<u64> {
-        if !crate::movies_library::is_id(item) || !path.is_absolute() || start.is_some_and(|v| !v.is_finite() || v < 0.0) {
+    pub async fn play_file(&self, item: &str, path: &Path, start: Option<f64>, title: &str, subtitles: Option<&str>, sub_delay: f64) -> Result<u64> {
+        if !sub_delay.is_finite() || !crate::movies_library::is_id(item) || !path.is_absolute() || start.is_some_and(|v| !v.is_finite() || v < 0.0) {
             bail!("invalid file or start position");
         }
         if subtitles.is_some_and(|language| language != "off" && !crate::profiles::valid_language(language)) {
@@ -293,6 +301,7 @@ impl Player {
             subtitles: subtitles.map(str::to_owned),
             embedded: false,
             file: Some((path.to_path_buf(), title)),
+            sub_delay,
         };
         let sequence = inner.sequence + 1;
         let running = inner.launch_mpv(&format!("movies:{item}"), sequence, &launch)?;
@@ -304,7 +313,7 @@ impl Player {
         let mut inner = self.0.lock().await;
         inner.stop().await?;
         inner.error = None;
-        let launch = Launch { start: None, firefox: None, subtitles: None, embedded: true, file: None };
+        let launch = Launch { start: None, firefox: None, subtitles: None, embedded: true, file: None, sub_delay: 0.0 };
         let sequence = inner.sequence + 1;
         let running = inner.launch_embedded_page(id, page(sequence), sequence, &launch);
         inner.sequence = sequence;
@@ -368,6 +377,11 @@ impl Player {
             .context("mpv did not answer")?
             .context("could not send the command to mpv")
     }
+    /// True once after **G** was pressed in mpv's window.
+    pub async fn take_subs_request(&self) -> bool {
+        let inner = self.0.lock().await;
+        inner.running.as_ref().is_some_and(|r| std::mem::take(&mut r.details.lock().unwrap_or_else(|p| p.into_inner()).get_subs))
+    }
     pub async fn status(&self) -> Result<Status> {
         let mut inner = self.0.lock().await;
         inner.reap().await?;
@@ -423,6 +437,9 @@ impl Inner {
                     command.arg(format!("--slang={language}")).arg("--sid=auto");
                 }
                 None => {}
+            }
+            if launch.sub_delay != 0.0 {
+                command.arg(format!("--sub-delay={}", launch.sub_delay));
             }
             if let Some(start) = launch.start {
                 command.arg(format!("--start={start}"));
@@ -633,7 +650,7 @@ async fn observe(socket: PathBuf, details: Arc<StdMutex<Details>>) {
         }
     };
     let mut stream = BufReader::new(stream);
-    for (id, name) in ["media-title", "time-pos", "duration", "pause"]
+    for (id, name) in ["media-title", "time-pos", "duration", "pause", "sub-delay"]
         .iter()
         .enumerate()
     {
@@ -656,6 +673,9 @@ async fn observe(socket: PathBuf, details: Arc<StdMutex<Details>>) {
         if event["event"] == "end-file" && event["reason"] == "eof" {
             details.eof = true;
         }
+        if event["event"] == "client-message" && event["args"][0] == "couchtube-get-subs" {
+            details.get_subs = true;
+        }
         if event["event"] == "property-change" {
             match event["name"].as_str() {
                 Some("media-title") => details.title = event["data"].as_str().map(str::to_owned),
@@ -672,6 +692,12 @@ async fn observe(socket: PathBuf, details: Arc<StdMutex<Details>>) {
                         event["data"].as_f64().filter(|v| v.is_finite() && *v > 0.0)
                     {
                         details.duration = Some(value);
+                    }
+                }
+                Some("sub-delay") => {
+                    // Steps of 0.1 add up to 0.30000000000000004.
+                    if let Some(value) = event["data"].as_f64().filter(|v| v.is_finite()) {
+                        details.sub_delay = Some((value * 1000.0).round() / 1000.0);
                     }
                 }
                 Some("pause") => details.paused = event["data"].as_bool().unwrap_or(false),
@@ -694,7 +720,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let mut stream = BufReader::new(stream);
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let mut line = String::new();
                 stream.read_line(&mut line).await.unwrap();
                 let request: Value = serde_json::from_str(&line).unwrap();
@@ -705,6 +731,8 @@ mod tests {
                 json!({"event":"property-change","name":"time-pos","data":12.5}),
                 json!({"event":"property-change","name":"duration","data":120}),
                 json!({"event":"property-change","name":"media-title","data":"Video"}),
+                json!({"event":"property-change","name":"sub-delay","data":0.30000000000000004}),
+                json!({"event":"client-message","args":["couchtube-get-subs"]}),
                 json!({"event":"end-file","reason":"eof"}),
                 json!({"event":"property-change","name":"time-pos","data":null}),
                 json!({"event":"property-change","name":"duration","data":null}),
@@ -728,7 +756,8 @@ mod tests {
         assert_eq!(details.position, Some(12.5));
         assert_eq!(details.duration, Some(120.0));
         assert_eq!(details.title.as_deref(), Some("Video"));
-        assert!(details.paused && details.eof);
+        assert!(details.paused && details.eof && details.get_subs);
+        assert_eq!(details.sub_delay, Some(0.3));
         std::fs::remove_file(socket).unwrap();
         std::fs::remove_dir(directory).unwrap();
     }
@@ -946,7 +975,7 @@ mod tests {
         // Another test forking while the fake was being written can briefly keep it "busy" (ETXTBSY).
         let mut tries = 0;
         let session = loop {
-            match player.play_file("0123456789abcdef", &file, Some(125.0), "Alien\n", Some("sv")).await {
+            match player.play_file("0123456789abcdef", &file, Some(125.0), "Alien\n", Some("sv"), 0.0).await {
                 Ok(session) => break session,
                 Err(err) if tries < 20 && format!("{err:#}").contains("busy") => tries += 1,
                 Err(err) => panic!("{err:#}"),
@@ -970,9 +999,9 @@ mod tests {
         // The path comes after `--`, so a name starting with `-` is never an option.
         assert_eq!(&args[args.len() - 2..], ["--", file.to_str().unwrap()]);
         player.stop().await.unwrap();
-        assert!(player.play_file("not-an-id", &file, None, "x", None).await.is_err());
-        assert!(player.play_file("0123456789abcdef", Path::new("relative.mkv"), None, "x", None).await.is_err());
-        assert!(player.play_file("0123456789abcdef", &file, None, "x", Some("sv;x")).await.is_err());
+        assert!(player.play_file("not-an-id", &file, None, "x", None, 0.0).await.is_err());
+        assert!(player.play_file("0123456789abcdef", Path::new("relative.mkv"), None, "x", None, 0.0).await.is_err());
+        assert!(player.play_file("0123456789abcdef", &file, None, "x", Some("sv;x"), 0.0).await.is_err());
         std::fs::remove_dir_all(directory).unwrap();
     }
 

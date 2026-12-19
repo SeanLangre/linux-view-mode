@@ -437,6 +437,8 @@ export type MovieSettings = {
   language: string
   /** `off`, a language code, or null for each file's default. */
   subtitles: string | null
+  /** An OpenSubtitles API key is set. */
+  opensubtitles: boolean
   films: number
   series: number
   episodes: number
@@ -462,6 +464,13 @@ export const movieArt = (id: string) => `/api/movies/art/${encodeURIComponent(id
 export const moviesPlay = (id: string, start?: number) => movies<{ status: string }>('POST', 'play', { id, start })
 /** A key pressed in the CouchTube window while mpv plays. */
 export const moviesCommand = (cmd: string, value?: number) => movies<{ ok?: boolean; next?: boolean }>('POST', 'command', { cmd, value })
+/** Subtitles on OpenSubtitles, best first. `exact`: made for this very file. */
+export type MovieSub = { file_id: number; release: string; downloads: number; exact: boolean; fps: number | null }
+export type MovieSubs = { configured: boolean; language: string; candidates: MovieSub[] }
+export const moviesSubs = (id: string, lang: string | null) =>
+  movies<MovieSubs>('GET', `subs/${encodeURIComponent(id)}${lang ? `?${new URLSearchParams({ lang })}` : ''}`)
+export const moviesSaveSub = (id: string, lang: string, file_id: number) =>
+  movies<{ file: string; remaining: number | null; warning: string | null }>('POST', 'subs', { id, lang, file_id })
 export const moviesWatched = (id: string, watched: boolean) => movies<{ watched: boolean }>('POST', 'watched', { id, watched })
 export const moviesSettings = () => movies<MovieSettings>('GET', 'settings')
 export const setMoviesSettings = (settings: { tmdb_key?: string; subtitles?: string }) => movies<MovieSettings>('PUT', 'settings', settings)

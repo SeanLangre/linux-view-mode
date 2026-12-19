@@ -90,6 +90,25 @@ impl Database {
         .await
     }
 
+    /// How many seconds a file's subtitles are shifted by (0 when never changed).
+    pub async fn movie_sub_delay(&self, item: &str) -> Result<f64> {
+        let item = item.to_owned();
+        self.with(move |db| Ok(db.query_row("SELECT seconds FROM movie_sub_delay WHERE item_id=?1", [item], |r| r.get(0)).optional()?.unwrap_or(0.0))).await
+    }
+
+    pub async fn set_movie_sub_delay(&self, item: &str, seconds: f64) -> Result<()> {
+        let item = item.to_owned();
+        self.with(move |db| {
+            if seconds == 0.0 {
+                db.execute("DELETE FROM movie_sub_delay WHERE item_id=?1", [item])?;
+            } else {
+                db.execute("INSERT INTO movie_sub_delay(item_id,seconds) VALUES (?1,?2) ON CONFLICT(item_id) DO UPDATE SET seconds=excluded.seconds", params![item, seconds])?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Everything the box has started. The list is small (one row per file ever played).
     pub async fn movie_progress(&self) -> Result<HashMap<String, Progress>> {
         self.with(|db| {
@@ -175,6 +194,11 @@ mod tests {
         assert!(db.movie_progress().await.unwrap()["aaaaaaaaaaaaaaaa"].2);
         db.movie_set_watched("aaaaaaaaaaaaaaaa", false).await.unwrap();
         assert!(db.movie_progress().await.unwrap().is_empty());
+
+        db.set_movie_sub_delay("aaaaaaaaaaaaaaaa", -1.5).await.unwrap();
+        assert_eq!(db.movie_sub_delay("aaaaaaaaaaaaaaaa").await.unwrap(), -1.5);
+        db.set_movie_sub_delay("aaaaaaaaaaaaaaaa", 0.0).await.unwrap();
+        assert_eq!(db.movie_sub_delay("aaaaaaaaaaaaaaaa").await.unwrap(), 0.0);
 
         db.movie_meta_put("movie:alien:1979", Some("{}".into())).await.unwrap();
         db.movie_meta_put("movie:nothing:", None).await.unwrap();

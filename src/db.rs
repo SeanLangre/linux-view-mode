@@ -113,6 +113,9 @@ impl Database {
                 item_id TEXT PRIMARY KEY, position REAL NOT NULL DEFAULT 0, duration REAL,
                 completed INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT (unixepoch())
             );
+            CREATE TABLE IF NOT EXISTS movie_sub_delay (
+                item_id TEXT PRIMARY KEY, seconds REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS movie_meta (
                 key TEXT PRIMARY KEY, json TEXT, fetched_at INTEGER NOT NULL DEFAULT (unixepoch())
             );

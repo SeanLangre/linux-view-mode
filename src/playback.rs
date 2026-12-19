@@ -35,6 +35,8 @@ struct MovieSession {
     token: u64,
     item: String,
     last_saved: Instant,
+    /// The subtitle offset as last saved for this file.
+    sub_delay: f64,
     subtitles: Option<String>,
     /// The rest of the series, played in turn when an episode ends (or on `n`).
     upcoming: Vec<MovieStart>,
@@ -145,9 +147,10 @@ impl Playback {
             Some(start) => Some(start),
             None => self.db.movie_resume(&file.item).await?,
         };
-        let token = self.player.play_file(&file.item, &file.path, start, &file.title, subtitles.as_deref()).await?;
+        let sub_delay = self.db.movie_sub_delay(&file.item).await?;
+        let token = self.player.play_file(&file.item, &file.path, start, &file.title, subtitles.as_deref(), sub_delay).await?;
         self.db.movie_begin(&file.item).await?;
-        *self.movie.lock().await = Some(MovieSession { token, item: file.item, last_saved: Instant::now(), subtitles, upcoming });
+        *self.movie.lock().await = Some(MovieSession { token, item: file.item, last_saved: Instant::now(), sub_delay, subtitles, upcoming });
         Ok(())
     }
     /// The phone's or the keyboard's "next" while a series plays: the following episode.
@@ -258,6 +261,10 @@ impl Playback {
         let Some(session) = session.as_mut().filter(|s| Some(s.token) == status.session) else {
             return Ok(());
         };
+        if let Some(delay) = status.sub_delay.filter(|d| *d != session.sub_delay) {
+            self.db.set_movie_sub_delay(&session.item, delay).await?;
+            session.sub_delay = delay;
+        }
         let Some(position) = status.position else { return Ok(()) };
         if force || session.last_saved.elapsed() >= Duration::from_secs(5) {
             // Stopping in the last minutes (the credits) counts as finished.

@@ -10,9 +10,9 @@ Choose **Movies** on the first screen. There are no profiles: one resume list fo
 - **Home**: a menu (Films, Series, Search, Settings, Switch service), then **Continue watching** (unfinished films and episodes, and the next episode of a series whose last watched episode is finished), then **Recently added**.
 - **Films**: every film, A–Z (`The` and `A` are ignored). **Series** → a series page: its description, then one row per season (season 0 is **Specials**).
 - The focused card's title, year, rating and description show above the rows.
-- **Enter** plays a film or episode from where you stopped. **R** plays from the start. **W** marks it watched (or clears it; on a series, all episodes). **U** scans the folders again. **/** searches films and series by name.
+- **Enter** plays a film or episode from where you stopped. **R** plays from the start. **W** marks it watched (or clears it; on a series, all episodes). **U** scans the folders again. **/** searches films and series by name. **G** on a film or episode lists subtitles from OpenSubtitles (see below).
 
-In the player (mpv's own keys, `config/mpv/input.conf`): **Space** pause, **← →** ±10 s, **↑ ↓** ±60 s, **9**/**0** volume, **M** mute, **C** subtitles, **A** audio track, **I** title and time, **N** next episode, **Esc**/**Q** stop. When an episode ends, the next one in the series starts by itself. The CouchTube window sends the same keys to mpv if it still has the keyboard (in case mpv's window did not take the focus).
+In the player (mpv's own keys, `config/mpv/input.conf`): **Space** pause, **← →** ±10 s, **↑ ↓** ±60 s, **9**/**0** volume, **M** mute, **C** subtitles, **Z**/**X** subtitles 0.1 s earlier/later (with Shift: 1 s; **B**: back to zero), **G** get subtitles, **A** audio track, **I** title and time, **N** next episode, **Esc**/**Q** stop. When an episode ends, the next one in the series starts by itself. The CouchTube window sends the same keys to mpv if it still has the keyboard (in case mpv's window did not take the focus).
 
 ## How files are understood
 
@@ -24,6 +24,15 @@ In the player (mpv's own keys, `config/mpv/input.conf`): **Space** pause, **← 
 - **Subtitles**: mpv loads the file's own tracks and subtitle files next to it (`Movie.srt`, `Movie.sv.srt`, `--sub-auto=fuzzy`). The setting picks the language (`--slang`) or turns them off.
 - **Ids** are made from the path: renaming or moving a file makes it new (its resume point is lost).
 - The folders are scanned when CouchTube starts, when a folder is added or removed, on **U**, and again in the background when a screen opens and the last scan is more than 10 minutes old.
+
+## Subtitles: offset and OpenSubtitles
+
+- **Offset**: changed with **Z**/**X**/**B** while playing and remembered for each file (`movie_sub_delay` table). New subtitles for a file start at zero again.
+- **OpenSubtitles** needs an API key (opensubtitles.com/consumers): `OPENSUBTITLES_API_KEY`, and optionally `OPENSUBTITLES_USERNAME` and `OPENSUBTITLES_PASSWORD` for more downloads a day. They are read when CouchTube starts, from the environment or from `~/.config/subtitles_matcher/.env` (the file the `subtitles_matcher` tool uses; the search and ranking come from there too). Without a key nothing is sent.
+- **G on a card** lists what there is, best first: made for this exact file (by hash), then frame rate, release name and popularity. Machine translations and other titles are left out. **Enter** downloads one.
+- **G while playing** downloads the best one and shows it at once; **G** again tries the next. Every download counts against the day's limit, searching does not.
+- The language is the one in the subtitle setting, or English. The file is saved as `<video>.<language>.srt` next to the video, so the folder must be writable. The first file it replaces is kept as `.srt.bak`.
+- The video's hash, or its title, year and season/episode, are sent, and only when **G** is pressed.
 
 ## TMDB (optional)
 
@@ -48,16 +57,18 @@ Only the title and year parsed from each file name are sent, one request at a ti
 | GET | `/api/movies/search?q=` | one section of films and series |
 | GET | `/api/movies/art/{id}` | the card's picture (local, TMDB or a grabbed frame), 404 if none |
 | POST | `/api/movies/play` | `{id, start?}`; plays in mpv from the saved position unless `start` is given |
-| POST | `/api/movies/command` | `{cmd, value?}`: `pause`, `seek`, `volume`, `mute`, `subtitles`, `audio`, `info`, `next` while mpv plays |
+| POST | `/api/movies/command` | `{cmd, value?}`: `pause`, `seek`, `volume`, `mute`, `subtitles`, `sub_delay` (seconds to add, 0 resets), `get_subs`, `audio`, `info`, `next` while mpv plays |
+| GET | `/api/movies/subs/{id}?lang=` | `{configured, language, candidates:[{file_id, release, downloads, exact, fps}]}` from OpenSubtitles |
+| POST | `/api/movies/subs` | `{id, lang, file_id}`: downloads it; `{file, remaining, warning}` |
 | POST | `/api/movies/watched` | `{id, watched}`; on a series, all its episodes |
-| GET/PUT | `/api/movies/settings` | `{folders:[{path, exists}], tmdb, tmdb_error, language, subtitles, films, series, episodes, busy}`; PUT `{tmdb_key?, subtitles?}` (`""` forgets the key / uses each file's default) |
+| GET/PUT | `/api/movies/settings` | `{folders:[{path, exists}], tmdb, tmdb_error, language, subtitles, opensubtitles, films, series, episodes, busy}`; PUT `{tmdb_key?, subtitles?}` (`""` forgets the key / uses each file's default) |
 | POST/DELETE | `/api/movies/folders` | `{path}`: an absolute, existing folder |
 | GET | `/api/movies/browse?path=` | `{path, parent, folders:[{name, path}]}`; without `path`, the starting places |
 | POST | `/api/movies/rescan` | `{details?}`: scan again; `details: true` also asks TMDB about everything again |
 
 A card is `{kind, id, title, meta, overview, poster, resume, completed, length}`; `kind` is `movie`, `episode` or `series`. `busy` is true while the folders are scanned or titles looked up: the screens ask again every 3 s. `length` is known once a file has been played.
 
-Code: `src/movies.rs` (routes, cards, pictures, background jobs), `src/movies_library.rs` (scan and name parsing), `src/movies_tmdb.rs`, `src/movies_db.rs` (tables `movie_folders`, `movie_progress`, `movie_meta`); `frontend/src/MoviesHome.tsx`.
+Code: `src/movies.rs` (routes, cards, pictures, background jobs), `src/movies_library.rs` (scan and name parsing), `src/movies_tmdb.rs`, `src/movies_subs.rs` (OpenSubtitles), `src/movies_db.rs` (tables `movie_folders`, `movie_progress`, `movie_sub_delay`, `movie_meta`); `frontend/src/MoviesHome.tsx`.
 
 ## Possible next steps
 

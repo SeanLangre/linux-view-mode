@@ -14,6 +14,7 @@ type Screen =
   | { kind: 'search' }
   | { kind: 'settings' }
   | { kind: 'browse'; path: string | null }
+  | { kind: 'subs'; id: string; name: string; lang: string | null }
 type Entry = { screen: Screen; focus: number }
 
 const MENU: { label: string; note: string; screen: Screen }[] = [
@@ -28,7 +29,8 @@ const SUBTITLES: { value: string; label: string }[] = [
   { value: 'sv', label: 'Swedish' },
   { value: 'en', label: 'English' },
 ]
-const isCardScreen = (screen: Screen) => screen.kind !== 'settings' && screen.kind !== 'browse'
+const NO_SUBS_KEY = 'Set OPENSUBTITLES_API_KEY (and, for more downloads a day, OPENSUBTITLES_USERNAME and OPENSUBTITLES_PASSWORD) in ~/.config/subtitles_matcher/.env on this box, then restart CouchTube.'
+const isCardScreen = (screen: Screen) => screen.kind !== 'settings' && screen.kind !== 'browse' && screen.kind !== 'subs'
 const isGridScreen = (screen: Screen) => screen.kind === 'films' || screen.kind === 'series' || screen.kind === 'search'
 
 function fetchScreen(screen: Screen, query: string): Promise<api.MovieScreen> {
@@ -44,10 +46,11 @@ function fetchScreen(screen: Screen, query: string): Promise<api.MovieScreen> {
 }
 
 const screenKey = (screen: Screen, query: string) =>
-  screen.kind === 'show' ? `show:${screen.id}` : screen.kind === 'search' ? `search:${query}` : screen.kind === 'browse' ? `browse:${screen.path ?? ''}` : screen.kind
+  screen.kind === 'show' ? `show:${screen.id}` : screen.kind === 'search' ? `search:${query}` : screen.kind === 'browse' ? `browse:${screen.path ?? ''}`
+    : screen.kind === 'subs' ? `subs:${screen.id}:${screen.lang ?? ''}` : screen.kind
 const titleOf = (screen: Screen) =>
   ({ home: 'Movies', films: 'Films', series: 'Series', search: 'Search', settings: 'Movies settings', browse: 'Add a folder' } as Record<string, string>)[screen.kind]
-    ?? (screen.kind === 'show' ? screen.name : '')
+    ?? (screen.kind === 'show' ? screen.name : screen.kind === 'subs' ? `Subtitles · ${screen.name}` : '')
 
 const navButtons = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLButtonElement>('[data-nav]:not(:disabled)') ?? [])
 
@@ -55,6 +58,7 @@ const navButtons = (root: HTMLElement | null) => Array.from(root?.querySelectorA
 const PLAYER_KEYS: Record<string, [string, number?]> = {
   ' ': ['pause'], ArrowLeft: ['seek', -10], ArrowRight: ['seek', 10], ArrowUp: ['seek', 60], ArrowDown: ['seek', -60],
   '9': ['volume', -2], '0': ['volume', 2], m: ['mute'], c: ['subtitles'], a: ['audio'], i: ['info'], n: ['next'],
+  z: ['sub_delay', -0.1], x: ['sub_delay', 0.1], Z: ['sub_delay', -1], X: ['sub_delay', 1], b: ['sub_delay', 0], g: ['get_subs'],
 }
 
 /** Movies: films and series from this box's folders, played with mpv. No profiles: one resume list for the box. */
@@ -63,6 +67,8 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
   const [data, setData] = useState<api.MovieScreen | null>(null)
   const [settings, setSettings] = useState<api.MovieSettings | null>(null)
   const [folders, setFolders] = useState<api.MovieFolders | null>(null)
+  const [subs, setSubs] = useState<api.MovieSubs | null>(null)
+  const savingSub = useRef(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -106,6 +112,14 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
         setFolders(next)
         if (focusAfter.current === null) focusAfter.current = entry.focus
       }, failed).finally(done)
+    } else if (screen.kind === 'subs') {
+      setSubs(null)
+      api.moviesSubs(screen.id, screen.lang).then((next) => {
+        if (request.current !== mine) return
+        setSubs(next)
+        // The best match, after the language button.
+        if (focusAfter.current === null) focusAfter.current = next.candidates.length > 0 ? 1 : 0
+      }, failed).finally(done)
     } else {
       fetchScreen(screen, query).then((next) => {
         if (request.current !== mine) return
@@ -141,7 +155,7 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
     target?.scrollIntoView({ block: 'center', inline: 'nearest' })
     // Focus only when the screen or its data change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, data, settings, folders, loading])
+  }, [key, data, settings, folders, subs, loading])
 
   const focusIndex = () => Math.max(0, navButtons(panel.current).indexOf(document.activeElement as HTMLButtonElement))
 
@@ -248,6 +262,20 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
     } catch (err) { setError((err as Error).message); return false }
   }
 
+  async function saveSub(id: string, lang: string, sub: api.MovieSub) {
+    if (savingSub.current) return
+    savingSub.current = true
+    const mine = request.current
+    setNote('Downloading…')
+    let result: string
+    try {
+      const saved = await api.moviesSaveSub(id, lang, sub.file_id)
+      result = `Saved ${saved.file}.${saved.remaining !== null ? ` ${saved.remaining} downloads left today.` : ''}${saved.warning ? ` ${saved.warning}` : ''}`
+    } catch (err) { result = (err as Error).message }
+    savingSub.current = false
+    if (request.current === mine) setNote(result)
+  }
+
   async function toggleWatched(card: api.MovieCard) {
     try {
       await api.moviesWatched(card.id, !card.completed)
@@ -301,11 +329,12 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
       if (event.key === 'u') {
         void api.moviesRescan().then(() => { focusAfter.current = focusIndex(); setRevision((r) => r + 1) }, () => {})
       } else if (event.key === '/' && screen.kind !== 'search') { event.preventDefault(); push({ kind: 'search' }) }
-      else if (event.key === 'r' || event.key === 'w') {
+      else if (event.key === 'r' || event.key === 'w' || event.key === 'g') {
         const card = cardFor(document.activeElement)
         if (!card) return
         if (event.key === 'r' && card.kind !== 'series') open(card, true)
         if (event.key === 'w') void toggleWatched(card)
+        if (event.key === 'g' && card.kind !== 'series') push({ kind: 'subs', id: card.id, name: card.title, lang: null })
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -366,6 +395,8 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
         Scan the folders again<span className="profile-note">New files are also found by themselves every 10 minutes</span>
       </button>
     </div>
+    <h2 className="row-title">Subtitles from OpenSubtitles</h2>
+    <p className="status">{settings.opensubtitles ? 'A key is set. Press G on a film or episode to pick subtitles, or while it plays to get the best match.' : NO_SUBS_KEY}</p>
     <h2 className="row-title">Details from TMDB</h2>
     <p className="status">
       {settings.tmdb === 'env' && 'Using the key from COUCHTUBE_TMDB_KEY. '}
@@ -407,6 +438,23 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
     {folders.path && folders.folders.length === 0 && <p className="status">No folders inside.</p>}
   </div>
 
+  const renderSubs = () => screen.kind === 'subs' && subs && (subs.configured ? <div className="mv-settings">
+    <div className="mv-list">
+      <button type="button" data-nav onClick={() => {
+        const languages = SUBTITLES.filter((s) => s.value && s.value !== 'off').map((s) => s.value)
+        const lang = languages[(languages.indexOf(subs.language) + 1) % languages.length]
+        setNote(null)
+        focusAfter.current = 0
+        setStack((s) => [...s.slice(0, -1), { screen: { ...screen, lang }, focus: 0 }])
+      }}>Language: {SUBTITLES.find((s) => s.value === subs.language)?.label ?? subs.language}<span className="profile-note">Enter: change</span></button>
+      {subs.candidates.map((sub) => <button type="button" data-nav key={sub.file_id} onClick={() => void saveSub(screen.id, subs.language, sub)}>
+        {sub.release || 'Unnamed release'}
+        <span className="profile-note">{sub.exact ? '✓ Made for this file · ' : ''}{sub.downloads.toLocaleString('en')} downloads{sub.fps ? ` · ${sub.fps} fps` : ''}</span>
+      </button>)}
+    </div>
+    <p className="status">{subs.candidates.length > 0 ? 'Best match first. Enter saves it next to the video.' : 'No subtitles found in this language.'}</p>
+  </div> : <p className="status">{NO_SUBS_KEY}</p>)
+
   const empty = !loading && !error && isCardScreen(screen) && data && cards.length === 0 && (screen.kind !== 'search' || query)
   const showDetails = isCardScreen(screen) && screen.kind !== 'search'
   return (
@@ -435,13 +483,14 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
             {focused.overview && <p>{focused.overview}</p>}</>}
         </div>}
         {error && <p className="status error" role="alert">{error} <button data-nav onClick={() => setRevision((r) => r + 1)}>Retry</button></p>}
-        {loading && !data && !settings && !folders && <p className="status">Loading…</p>}
+        {loading && (screen.kind === 'subs' ? <p className="status">Searching OpenSubtitles…</p> : !data && !settings && !folders && <p className="status">Loading…</p>)}
         {isCardScreen(screen) && data && data.folders === 0 && <p className="status">
           No folders yet. Add the folders with your films and series: <button type="button" data-nav onClick={() => push({ kind: 'settings' })}>Open settings</button></p>}
         {isCardScreen(screen) && data?.busy && cards.length === 0 && <p className="status">Looking through the folders…</p>}
         {empty && data.folders > 0 && !data.busy && <p className="status">{screen.kind === 'search' ? 'Nothing found.' : screen.kind === 'home' ? 'Nothing to continue yet: open Films or Series.' : 'Nothing here.'}</p>}
         {screen.kind === 'settings' && renderSettings()}
         {screen.kind === 'browse' && renderBrowse()}
+        {!loading && renderSubs()}
         {isCardScreen(screen) && data && isGridScreen(screen) && data.sections.map((section) => <div key={section.id}
           className={`tw-grid ${section.cards.every((c) => c.poster) ? 'mv-grid' : ''}`}>
           {section.cards.map((card) => renderCard(card, section.id))}
@@ -456,12 +505,12 @@ export default function MoviesHome({ onService }: { onService: () => void }) {
       {(isPlaying || starting) && <div className="mv-playing">
         <strong>{playback?.title ?? note ?? 'Starting…'}</strong>
         {playback?.duration ? <span>{playback.paused ? '⏸ ' : ''}{formatDuration(playback.position ?? 0)} / {formatDuration(playback.duration)}</span> : null}
-        <span className="profile-note">Playing in mpv. Space pause · ← → 10 s · ↑ ↓ 1 min · C subtitles · A audio · N next episode · Esc stop</span>
+        <span className="profile-note">Playing in mpv. Space pause · ← → 10 s · ↑ ↓ 1 min · C subtitles · Z X subtitle offset · G get subtitles · A audio · N next episode · Esc stop</span>
       </div>}
       <footer className="hints"><span><kbd>← ↑ ↓ →</kbd>Move</span><span><kbd>Enter</kbd>Open</span><span><kbd>Esc</kbd>Back</span>
         {isCardScreen(screen) && <>
           {screen.kind !== 'search' && <span><kbd>/</kbd>Search</span>}
-          <span><kbd>R</kbd>From the start</span><span><kbd>W</kbd>Watched</span><span><kbd>U</kbd>Rescan</span></>}</footer>
+          <span><kbd>R</kbd>From the start</span><span><kbd>W</kbd>Watched</span><span><kbd>G</kbd>Get subtitles</span><span><kbd>U</kbd>Rescan</span></>}</footer>
       {screen.kind === 'home' && <BuildVersion />}
     </main>
   )

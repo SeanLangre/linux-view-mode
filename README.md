@@ -73,6 +73,7 @@ and open `http://127.0.0.1:5173`. Vite forwards `/api` calls to the backend (wit
 | `COUCHTUBE_MUSIC_AO` | mpv's own choice | Music mode: mpv audio output driver; `null` plays silently (for tests) |
 | `COUCHTUBE_MPV_CONFIG` | `config/mpv` | Legacy: mpv config directory, including scripts (relative to the backend working directory) |
 | `COUCHTUBE_TMDB_KEY` | unset | Optional, Movies mode: a TMDB API key or read access token for posters and details (it can also be typed on the Movies settings screen); see [`docs/README-movies.md`](docs/README-movies.md) |
+| `OPENSUBTITLES_API_KEY`, `OPENSUBTITLES_USERNAME`, `OPENSUBTITLES_PASSWORD` | unset | Optional, Movies mode: subtitle downloads; also read from `~/.config/subtitles_matcher/.env`. The login only raises the daily limit; see [`docs/README-movies.md`](docs/README-movies.md) |
 | `COUCHTUBE_TMDB_LANGUAGE` | `en-US` | Movies mode: language of TMDB's titles and descriptions, e.g. `sv-SE` |
 | `COUCHTUBE_DATA_DIR` | `$XDG_DATA_HOME/couchtube` or `~/.local/share/couchtube` | Private SQLite database and account Firefox profiles |
 | `RUST_LOG` | `couchtube=info` | Log level, e.g. `couchtube=debug,tower_http=debug` |

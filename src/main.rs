@@ -9,6 +9,7 @@ mod lyrics;
 mod movies;
 mod movies_db;
 mod movies_library;
+mod movies_subs;
 mod movies_tmdb;
 mod music;
 mod music_cache;
@@ -161,6 +162,9 @@ async fn main() -> Result<()> {
             let _transition = tracked.transition.lock().await;
             if let Err(err) = tracked.playback.tick().await {
                 tracing::error!("playback tracking failed: {err:#}");
+            }
+            if tracked.playback.player.take_subs_request().await {
+                tokio::spawn(movies::subs_for_playing(tracked.clone()));
             }
         }
     });

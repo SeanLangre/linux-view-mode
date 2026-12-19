@@ -29,6 +29,7 @@ use crate::{
     helix::valid_url,
     movies_db::Progress,
     movies_library::{self as library, Item, Kind, Library, Series},
+    movies_subs::{Candidate, Subs, Wanted},
     movies_tmdb::{self as tmdb, EpisodeMeta, Meta, Tmdb},
     playback::MovieStart,
 };
@@ -86,6 +87,9 @@ struct Inner {
     api: String,
     images: String,
     language: String,
+    subs: Subs,
+    /// **G** is being worked on: more presses wait for it.
+    getting_subs: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -153,6 +157,8 @@ impl Movies {
             api: env("COUCHTUBE_TMDB_URL").filter(|u| valid_url(u)).unwrap_or_else(|| tmdb::DEFAULT_API.into()),
             images: env("COUCHTUBE_TMDB_IMAGE_URL").filter(|u| valid_url(u)).unwrap_or_else(|| tmdb::DEFAULT_IMAGES.into()),
             language: env("COUCHTUBE_TMDB_LANGUAGE").filter(|l| tmdb::valid_language(l)).unwrap_or_else(|| "en-US".into()),
+            subs: Subs::from_env(),
+            getting_subs: AtomicBool::new(false),
         }));
         movies.rescan();
         Ok(movies)
@@ -693,6 +699,8 @@ pub fn routes() -> Router<AppState> {
         .route("/movies/art/{id}", get(art))
         .route("/movies/play", post(play))
         .route("/movies/command", post(command))
+        .route("/movies/subs", post(save_subs))
+        .route("/movies/subs/{id}", get(find_subs))
         .route("/movies/watched", post(watched))
         .route("/movies/settings", get(settings).put(set_settings))
         .route("/movies/folders", post(add_folder).delete(remove_folder))
@@ -792,6 +800,15 @@ async fn command(State(state): State<AppState>, body: Result<Json<CommandRequest
         "pause" => vec![json!("cycle"), json!("pause")],
         "mute" => vec![json!("cycle"), json!("mute")],
         "subtitles" => vec![json!("cycle"), json!("sub")],
+        // `osd-auto` shows the new value, as mpv's own keys do.
+        "sub_delay" => match number.ok_or_else(|| bad("sub_delay needs a value"))? {
+            0.0 => vec![json!("osd-auto"), json!("set"), json!("sub-delay"), json!("0")],
+            step => vec![json!("osd-auto"), json!("add"), json!("sub-delay"), json!(step.clamp(-10.0, 10.0).to_string())],
+        },
+        "get_subs" => {
+            tokio::spawn(subs_for_playing(state.clone()));
+            return Ok(Json(json!({ "ok": true })));
+        }
         "audio" => vec![json!("cycle"), json!("audio")],
         "info" => vec![json!("show-progress")],
         "seek" => vec![json!("seek"), json!(number.ok_or_else(|| bad("seek needs a value"))?.clamp(-600.0, 600.0))],
@@ -805,6 +822,115 @@ async fn command(State(state): State<AppState>, body: Result<Json<CommandRequest
     };
     state.playback.player.command(&mpv).await.map_err(|_| ApiError::new(StatusCode::CONFLICT, "nothing is playing"))?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---- subtitles from OpenSubtitles -----------------------------------------------------------
+
+/// The language to fetch: the settings' choice, else English.
+async fn subs_language(state: &AppState) -> Result<String> {
+    Ok(state.profiles.db.movie_setting("subtitles").await?.filter(|l| l != "off").unwrap_or_else(|| "en".into()))
+}
+
+fn wanted(state: &AppState, id: &str) -> Option<Wanted> {
+    let library = state.movies.library();
+    library.items.get(id).map(|item| Wanted::new(&library, item))
+}
+
+#[derive(Deserialize)]
+struct SubsQuery {
+    lang: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SubsList {
+    configured: bool,
+    language: String,
+    candidates: Vec<Candidate>,
+}
+
+async fn find_subs(State(state): State<AppState>, UrlPath(id): UrlPath<String>, query: Result<Query<SubsQuery>, QueryRejection>) -> Result<Json<SubsList>, ApiError> {
+    checked(&id)?;
+    let Query(query) = query.map_err(|_| bad("invalid query"))?;
+    let language = match query.lang {
+        Some(lang) if crate::profiles::valid_language(&lang) => lang,
+        Some(_) => return Err(bad("invalid language")),
+        None => subs_language(&state).await.map_err(internal)?,
+    };
+    let wanted = wanted(&state, &id).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "this file is no longer in the library"))?;
+    let subs = &state.movies.0.subs;
+    let candidates = if subs.configured() { subs.search(&wanted, &language).await.map_err(subs_error)? } else { vec![] };
+    Ok(Json(SubsList { configured: subs.configured(), language, candidates }))
+}
+
+fn subs_error(err: anyhow::Error) -> ApiError {
+    tracing::warn!("subtitles: {err:#}");
+    ApiError::new(StatusCode::BAD_GATEWAY, format!("{err:#}"))
+}
+
+#[derive(Deserialize)]
+struct SaveSubsRequest {
+    id: String,
+    lang: String,
+    file_id: u64,
+}
+
+async fn save_subs(State(state): State<AppState>, body: Result<Json<SaveSubsRequest>, JsonRejection>) -> Result<Json<Value>, ApiError> {
+    let Json(request) = body.map_err(|_| bad("expected {id, lang, file_id} JSON"))?;
+    checked(&request.id)?;
+    if !crate::profiles::valid_language(&request.lang) {
+        return Err(bad("invalid language"));
+    }
+    let wanted = wanted(&state, &request.id).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "this file is no longer in the library"))?;
+    let saved = state.movies.0.subs.download(&wanted, &request.lang, request.file_id).await.map_err(subs_error)?;
+    // The offset belonged to the old subtitles.
+    state.profiles.db.set_movie_sub_delay(&request.id, 0.0).await.map_err(internal)?;
+    let name = saved.path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(Json(json!({ "file": name, "remaining": saved.remaining, "warning": saved.warning })))
+}
+
+/// **G** while a film plays: fetches the best subtitles not tried yet and shows them at once.
+pub async fn subs_for_playing(state: AppState) {
+    let busy = &state.movies.0.getting_subs;
+    if busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let player = &state.playback.player;
+    let playing = player.status().await.ok().and_then(|s| Some((s.id?.strip_prefix("movies:")?.to_owned(), s.session)));
+    if let Some((id, session)) = playing {
+        let _ = player.command(&[json!("show-text"), json!("Looking for subtitles…"), json!(20000)]).await;
+        let result = playing_subs(&state, &id, session).await;
+        let message = result.unwrap_or_else(|err| {
+            tracing::warn!("subtitles: {err:#}");
+            format!("{err:#}")
+        });
+        if player.status().await.is_ok_and(|s| s.session == session) {
+            let _ = player.command(&[json!("show-text"), json!(message), json!(6000)]).await;
+        }
+    }
+    busy.store(false, Ordering::SeqCst);
+}
+
+async fn playing_subs(state: &AppState, id: &str, session: Option<u64>) -> Result<String> {
+    let subs = &state.movies.0.subs;
+    if !subs.configured() {
+        bail!("No OpenSubtitles key is set: see the Movies settings");
+    }
+    let language = subs_language(state).await?;
+    let wanted = wanted(state, id).context("this file is no longer in the library")?;
+    let Some(saved) = subs.fetch_best(&wanted, &language).await? else {
+        return Ok(format!("No (more) subtitles found ({language})"));
+    };
+    let player = &state.playback.player;
+    if player.status().await?.session == session {
+        player.command(&[json!("sub-add"), json!(saved.path.to_string_lossy()), json!("select"), json!("OpenSubtitles"), json!(language)]).await?;
+        player.command(&[json!("set"), json!("sub-delay"), json!("0")]).await?;
+        player.command(&[json!("set"), json!("sub-visibility"), json!("yes")]).await?;
+    } else {
+        state.profiles.db.set_movie_sub_delay(id, 0.0).await?;
+    }
+    let left = saved.remaining.map(|n| format!(" · {n} downloads left today")).unwrap_or_default();
+    let warning = saved.warning.map(|w| format!("\n{w}")).unwrap_or_default();
+    Ok(format!("Subtitles added ({language}){left}\nWrong ones? Press G again{warning}"))
 }
 
 #[derive(Deserialize)]
@@ -847,6 +973,7 @@ async fn settings(State(state): State<AppState>) -> Result<Json<Value>, ApiError
         "tmdb_error": movies.0.tmdb_error.lock().unwrap().clone(),
         "language": movies.0.language,
         "subtitles": db.movie_setting("subtitles").await.map_err(internal)?,
+        "opensubtitles": movies.0.subs.configured(),
         "films": library.movies.len(),
         "series": library.series.len(),
         "episodes": library.items.len() - library.movies.len(),
